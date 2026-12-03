@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import random
 
 import discord
 
@@ -18,15 +19,11 @@ from ui.views_personal import (
     ScheduleView,
     ScoreView,
 )
-from ui.views_public import (
-    ClassroomSearchModal,
-    CourseSearchModal,
-    LibrarySearchModal,
-)
+from ui.views_public import CourseSearchModal
 
 
 class MainPanelView(discord.ui.View):
-    """Unified NPTU Bot control panel: Row 0 = Personal (Owner only), Row 1 = Public (Everyone)."""
+    """Unified NPTU Bot control panel: Row 0 = Personal (Owner only), Row 1 = Demo & Public."""
 
     def __init__(self, requester: NptuRequester, owner_id: int | None):
         super().__init__(timeout=600)
@@ -39,7 +36,7 @@ class MainPanelView(discord.ui.View):
     async def _require_owner(self, interaction: discord.Interaction) -> bool:
         if not self._is_owner(interaction):
             await interaction.response.send_message(
-                "🔒 此按鈕為個人校務功能，僅限 Bot 擁有者操作；第二排公開查詢則所有人皆可使用。",
+                "🔒 此按鈕為個人校務功能，僅限 Bot 擁有者操作；公開課程查詢則所有人皆可使用。",
                 ephemeral=True,
             )
             return False
@@ -76,6 +73,7 @@ class MainPanelView(discord.ui.View):
                 year,
                 term,
                 phase,
+                courses=res.get("courses") or [],
                 on_back=self.return_to_main,
             )
             files = []
@@ -126,7 +124,7 @@ class MainPanelView(discord.ui.View):
         view = LeaveView(self.requester, self.owner_id, on_back=self.return_to_main)
         embed = discord.Embed(
             title="📝 屏大請假管理",
-            description="請選擇要查詢目前假單、查看可請假節次、查詢假別代碼，或直接線上申請請假。",
+            description="請選擇要查詢目前假單、檢視線上請假單、查看假別代碼、申請請假或撤回未核定假單。",
             color=0x2B7DE9,
         )
         await interaction.response.edit_message(embed=embed, view=view, attachments=[])
@@ -147,18 +145,35 @@ class MainPanelView(discord.ui.View):
                 view=view,
             )
 
-    # === Row 1: Public No-Login Queries (Everyone) ===
+    # === Row 1: Demo Score, Public Course Query, Notification Toggle ===
+    @discord.ui.button(label="🎭 成績(虛擬資料)", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_demo_score(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        if not await self._require_owner(interaction):
+            return
+        await interaction.response.defer()
+        try:
+            semesters = await self.requester.get_semesters()
+            year, term, _ = await self.requester.get_latest_semester()
+            view = ScoreView(
+                self.requester,
+                self.owner_id,
+                semesters=semesters,
+                selected_year=year,
+                selected_term=term,
+                on_back=self.return_to_main,
+                scope="term",
+                demo_seed=random.randint(1, 999999),
+            )
+            await view.render(interaction)
+        except Exception as exc:
+            await interaction.edit_original_response(
+                embed=discord.Embed(title="❌ 載入虛擬成績失敗", description=str(exc), color=0xE74C3C),
+                view=self,
+            )
+
     @discord.ui.button(label="📚 課程查詢", style=discord.ButtonStyle.success, row=1)
     async def btn_public_course(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         await interaction.response.send_modal(CourseSearchModal(self.requester, on_back=self.return_to_main))
-
-    @discord.ui.button(label="📖 圖書查詢", style=discord.ButtonStyle.success, row=1)
-    async def btn_public_library(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        await interaction.response.send_modal(LibrarySearchModal(self.requester, on_back=self.return_to_main))
-
-    @discord.ui.button(label="🏫 教室查詢", style=discord.ButtonStyle.success, row=1)
-    async def btn_public_classroom(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        await interaction.response.send_modal(ClassroomSearchModal(self.requester, on_back=self.return_to_main))
 
     @discord.ui.button(label="🔔 切換DM推播", style=discord.ButtonStyle.secondary, row=1)
     async def btn_toggle_notify(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:

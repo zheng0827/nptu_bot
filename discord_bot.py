@@ -166,6 +166,7 @@ class NptuBot(discord.Client):
                     res["year"],
                     res["term"],
                     res["phase"],
+                    courses=res.get("courses") or [],
                     on_back=panel.return_to_main,
                 )
                 files = []

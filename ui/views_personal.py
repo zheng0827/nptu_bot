@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import random
 from typing import Any, Callable, Coroutine
 
 import discord
@@ -16,6 +17,7 @@ from NptuRequester import AttendanceFilter, NptuRequester, ScopeType
 from ui.formatters import (
     build_attendance_records_embed,
     build_attendance_stats_embed,
+    build_course_detail_embed,
     build_generic_personal_embed,
     build_leave_ask_list_embed,
     build_leave_basic_data_embed,
@@ -182,6 +184,7 @@ class ScoreView(OwnerGuardView):
         on_back: BackCallback | None = None,
         *,
         scope: ScopeType | str = "term",
+        demo_seed: int | None = None,
     ):
         super().__init__(owner_id)
         self.requester = requester
@@ -190,6 +193,10 @@ class ScoreView(OwnerGuardView):
         self.year = selected_year
         self.term = selected_term
         self.scope: str = scope
+        self.demo_seed: int | None = demo_seed
+
+        if self.demo_seed is not None:
+            self.btn_refresh.label = "🎲 重新隨機"
 
         # Row 0: Select specific semester (just like ScheduleView)
         sem_options: list[discord.SelectOption] = []
@@ -253,7 +260,10 @@ class ScoreView(OwnerGuardView):
         self._sync_select_defaults()
         try:
             if self.scope == "trend":
-                res = await self.requester.get_score_trend(force_refresh=force_refresh)
+                res = await self.requester.get_score_trend(
+                    force_refresh=force_refresh,
+                    demo_seed=self.demo_seed,
+                )
                 embed = build_score_trend_embed(res, self.requester.get_profile())
                 files = []
                 if res.get("png_bytes"):
@@ -266,6 +276,7 @@ class ScoreView(OwnerGuardView):
                 year=self.year if self.scope in {"term", "year"} else None,
                 term=self.term if self.scope == "term" else None,
                 force_refresh=force_refresh,
+                demo_seed=self.demo_seed,
             )
             embed = build_scores_embed(res, self.requester.get_profile())
             await interaction.edit_original_response(embed=embed, attachments=[], view=self)
@@ -299,7 +310,11 @@ class ScoreView(OwnerGuardView):
 
     @discord.ui.button(label="🔄 重新抓取", style=discord.ButtonStyle.secondary, row=2)
     async def btn_refresh(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        await self.render(interaction, force_refresh=True)
+        if self.demo_seed is not None:
+            self.demo_seed = random.randint(1, 999999)
+            await self.render(interaction, force_refresh=False)
+        else:
+            await self.render(interaction, force_refresh=True)
 
     @discord.ui.button(label="🏠 返回主控台", style=discord.ButtonStyle.secondary, row=2)
     async def btn_back(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
@@ -309,8 +324,46 @@ class ScoreView(OwnerGuardView):
             await interaction.response.defer()
 
 
+class ScheduleCourseDetailView(OwnerGuardView):
+    """Course syllabus/detail view opened directly from the personal timetable, with Back to Schedule."""
+
+    def __init__(
+        self,
+        requester: NptuRequester,
+        owner_id: int | None,
+        detail: Any,
+        schedule_view: "ScheduleView",
+        on_back: BackCallback | None = None,
+    ):
+        super().__init__(owner_id)
+        self.requester = requester
+        self.detail = detail
+        self.schedule_view = schedule_view
+        self.on_back = on_back
+        self.show_syllabus = False
+
+    @discord.ui.button(label="📑 切換每週進度／課程簡介", style=discord.ButtonStyle.success)
+    async def btn_toggle_syllabus(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        self.show_syllabus = not self.show_syllabus
+        await interaction.response.edit_message(
+            embed=build_course_detail_embed(self.detail, show_syllabus=self.show_syllabus),
+            view=self,
+        )
+
+    @discord.ui.button(label="⬅️ 返回課表", style=discord.ButtonStyle.primary)
+    async def btn_back_schedule(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        await self.schedule_view._render_schedule(interaction)
+
+    @discord.ui.button(label="🏠 返回主控台", style=discord.ButtonStyle.secondary)
+    async def btn_home(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        if self.on_back:
+            await self.on_back(interaction)
+        else:
+            await interaction.response.defer()
+
+
 class ScheduleView(OwnerGuardView):
-    """Select semester & phase to render high-res schedule PNG."""
+    """Select semester & phase to render high-res schedule PNG, and pick any course to inspect its info."""
 
     def __init__(
         self,
@@ -320,16 +373,19 @@ class ScheduleView(OwnerGuardView):
         selected_year: str,
         selected_term: str,
         selected_phase: str,
+        courses: list[dict[str, Any]] | None = None,
         on_back: BackCallback | None = None,
     ):
         super().__init__(owner_id)
         self.requester = requester
         self.on_back = on_back
+        self.semesters = semesters
         self.year = selected_year
         self.term = selected_term
         self.phase = selected_phase
+        self._course_select: discord.ui.Select | None = None
 
-        # Semester dropdown (max 25 options)
+        # Row 0: Semester dropdown (max 25 options)
         sem_options: list[discord.SelectOption] = []
         for s in semesters[:25]:
             sy = str(s.get("syear") or "")
@@ -345,24 +401,68 @@ class ScheduleView(OwnerGuardView):
                 )
             )
         if sem_options:
-            sem_select = discord.ui.Select(placeholder="選擇學期...", options=sem_options, row=0)
-            sem_select.callback = self._on_semester_change
-            self.add_item(sem_select)
+            self._sem_select = discord.ui.Select(placeholder="選擇學期...", options=sem_options, row=0)
+            self._sem_select.callback = self._on_semester_change
+            self.add_item(self._sem_select)
+        else:
+            self._sem_select = None
 
+        # Row 1: Phase dropdown
         phase_options = [
             discord.SelectOption(label=f"{k} - {v}", value=k, default=(k == selected_phase))
             for k, v in PHASE_MAP.items()
             if k in {"1", "2", "3", "4"}
         ]
-        phase_select = discord.ui.Select(placeholder="選擇選課階段...", options=phase_options, row=1)
-        phase_select.callback = self._on_phase_change
-        self.add_item(phase_select)
+        self._phase_select = discord.ui.Select(placeholder="選擇選課階段...", options=phase_options, row=1)
+        self._phase_select.callback = self._on_phase_change
+        self.add_item(self._phase_select)
+
+        # Row 2: Course info lookup dropdown (populated from current timetable)
+        self._rebuild_course_select(courses or [])
+
+    def _rebuild_course_select(self, courses: list[dict[str, Any]]) -> None:
+        if self._course_select is not None:
+            self.remove_item(self._course_select)
+            self._course_select = None
+
+        options: list[discord.SelectOption] = []
+        seen_ids: set[str] = set()
+        for c in courses:
+            oid = str(c.get("plan_OPEN_ID") or c.get("open_ID") or "").strip()
+            if not oid or oid in seen_ids:
+                continue
+            seen_ids.add(oid)
+            name = str(c.get("subj_CNAME") or c.get("subj_CN") or oid).strip()
+            room = str(c.get("room_CNAME") or "").split("(")[0].strip()
+            desc = f"教室：{room}｜代碼：{oid}" if room else f"代碼：{oid}"
+            options.append(discord.SelectOption(label=name[:100], description=desc[:100], value=oid))
+            if len(options) >= 25:
+                break
+
+        if options:
+            self._course_select = discord.ui.Select(
+                placeholder="📖 選擇本學期課程查看詳細資訊與大綱...",
+                options=options,
+                row=2,
+            )
+            self._course_select.callback = self._on_course_inspect
+            self.add_item(self._course_select)
+
+    def _sync_select_defaults(self) -> None:
+        if self._sem_select:
+            for opt in self._sem_select.options:
+                opt.default = opt.value == f"{self.year}:{self.term}"
+        if self._phase_select:
+            for opt in self._phase_select.options:
+                opt.default = opt.value == str(self.phase)
 
     async def _render_schedule(self, interaction: discord.Interaction) -> None:
         if not interaction.response.is_done():
             await interaction.response.defer()
+        self._sync_select_defaults()
         try:
             res = await self.requester.get_schedule(self.year, self.term, self.phase)
+            self._rebuild_course_select(res.get("courses") or [])
             embed = build_schedule_embed(res, self.requester.get_profile())
             files = []
             if res.get("png_bytes"):
@@ -384,7 +484,28 @@ class ScheduleView(OwnerGuardView):
         self.phase = interaction.data["values"][0]
         await self._render_schedule(interaction)
 
-    @discord.ui.button(label="🏠 返回主控台", style=discord.ButtonStyle.secondary, row=2)
+    async def _on_course_inspect(self, interaction: discord.Interaction) -> None:
+        open_id = interaction.data["values"][0]
+        await interaction.response.defer()
+        try:
+            detail = await self.requester.get_course_detail(open_id)
+            embed = build_course_detail_embed(detail, show_syllabus=False)
+            detail_view = ScheduleCourseDetailView(
+                self.requester,
+                self.owner_id,
+                detail,
+                schedule_view=self,
+                on_back=self.on_back,
+            )
+            await interaction.edit_original_response(embed=embed, attachments=[], view=detail_view)
+        except Exception as exc:
+            await interaction.edit_original_response(
+                embed=discord.Embed(title="❌ 查詢課程資訊失敗", description=str(exc), color=0xE74C3C),
+                attachments=[],
+                view=self,
+            )
+
+    @discord.ui.button(label="🏠 返回主控台", style=discord.ButtonStyle.secondary, row=3)
     async def btn_back(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if self.on_back:
             await self.on_back(interaction)
@@ -535,8 +656,146 @@ class LeaveApplyModal(discord.ui.Modal, title="📝 填寫屏大請假申請"):
         )
 
 
+class LeaveDeleteConfirmView(OwnerGuardView):
+    """Explicit confirmation before calling /appws/student/deleteLeave."""
+
+    def __init__(
+        self,
+        requester: NptuRequester,
+        owner_id: int | None,
+        target: dict[str, str],
+    ):
+        super().__init__(owner_id, timeout=120)
+        self.requester = requester
+        self.target = target
+
+    @discord.ui.button(label="🗑️ 確認撤回此假單", style=discord.ButtonStyle.danger)
+    async def btn_confirm(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        await interaction.response.defer()
+        try:
+            res = await self.requester.delete_leave(
+                excuse_date=self.target["excuse_date"],
+                excuse_id=self.target["excuse_id"],
+                lesson_id=self.target["lesson_id"],
+                file_pk=self.target["file_pk"],
+            )
+            if isinstance(res, dict) and res.get("result") is False:
+                data = res.get("data") if isinstance(res.get("data"), dict) else {}
+                code = data.get("errorCode", "unknown")
+                desc = data.get("errorDescription") or res.get("reason") or "假單撤回遭伺服器拒絕"
+                embed = discord.Embed(
+                    title="❌ 假單撤回失敗",
+                    description=f"錯誤代碼：`{code}`\n說明：{desc}",
+                    color=0xE74C3C,
+                )
+                embed.set_footer(text="詳細回應已存至 temp_data/")
+                await interaction.edit_original_response(embed=embed, view=None)
+                return
+
+            embed = discord.Embed(
+                title="✅ 假單已成功撤回刪除",
+                description=(
+                    f"• **日期**：`{self.target['excuse_date']}`\n"
+                    f"• **假別**：`{LEAVE_TYPE_MAP.get(self.target['excuse_id'], self.target['excuse_id'])}`\n"
+                    f"• **節次**：`{self.target['lesson_id'] or '-'}`"
+                ),
+                color=0x2ECC71,
+            )
+            await interaction.edit_original_response(embed=embed, view=None)
+        except Exception as exc:
+            await interaction.edit_original_response(
+                embed=discord.Embed(title="❌ 撤回假單失敗", description=str(exc), color=0xE74C3C),
+                view=None,
+            )
+
+    @discord.ui.button(label="取消", style=discord.ButtonStyle.secondary)
+    async def btn_cancel(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        await interaction.response.edit_message(
+            embed=discord.Embed(title="已取消撤回操作", color=0x95A5A6),
+            view=None,
+        )
+
+
+class LeaveDeleteSelectView(OwnerGuardView):
+    """Select an unapproved leave request to delete."""
+
+    def __init__(
+        self,
+        requester: NptuRequester,
+        owner_id: int | None,
+        rows: list[dict[str, Any]],
+        leave_view: "LeaveView",
+    ):
+        super().__init__(owner_id, timeout=180)
+        self.requester = requester
+        self.rows = rows[:25]
+        self.leave_view = leave_view
+
+        options: list[discord.SelectOption] = []
+        for idx, rec in enumerate(self.rows):
+            dt = str(rec.get("excuse_DT") or rec.get("EXCUSE_DT") or "-").strip()
+            eid = str(rec.get("excuse_ID") or rec.get("EXCUSE_ID") or "-").strip()
+            ename = LEAVE_TYPE_MAP.get(eid.upper(), str(rec.get("excuse_TXT") or eid))
+            lesson = str(rec.get("lesson_ID") or rec.get("LESSON_ID") or "").strip()
+            reason = str(rec.get("reason") or rec.get("REASON") or "無填寫事由").strip()
+            label = f"{dt}｜{ename}｜節次 {lesson or '-'}"
+            options.append(
+                discord.SelectOption(
+                    label=label[:100],
+                    description=reason[:100],
+                    value=str(idx),
+                )
+            )
+
+        if options:
+            sel = discord.ui.Select(placeholder="選擇要撤回刪除的未核定假單...", options=options, row=0)
+            sel.callback = self._on_pick
+            self.add_item(sel)
+
+    async def _on_pick(self, interaction: discord.Interaction) -> None:
+        idx = int(interaction.data["values"][0])
+        rec = self.rows[idx]
+        raw_dt = str(rec.get("excuse_DT") or rec.get("EXCUSE_DT") or "").strip()
+        excuse_date = "".join(ch for ch in raw_dt if ch.isdigit()) or raw_dt
+        excuse_id = str(rec.get("excuse_ID") or rec.get("EXCUSE_ID") or "").strip()
+        lesson_id = str(rec.get("lesson_ID") or rec.get("LESSON_ID") or "").strip()
+        file_pk = str(rec.get("file_PK") or rec.get("FILE_PK") or "").strip()
+        reason = str(rec.get("reason") or rec.get("REASON") or "-").strip()
+
+        target = {
+            "excuse_date": excuse_date,
+            "excuse_id": excuse_id,
+            "lesson_id": lesson_id,
+            "file_pk": file_pk,
+        }
+        embed = discord.Embed(
+            title="⚠️ 請確認是否撤回此筆假單",
+            description=(
+                f"• **日期**：`{excuse_date}`\n"
+                f"• **假別**：`{LEAVE_TYPE_MAP.get(excuse_id.upper(), excuse_id)}` (`{excuse_id}`)\n"
+                f"• **節次**：`{lesson_id or '-'}`\n"
+                f"• **事由**：{reason}"
+            ),
+            color=0xE74C3C,
+        )
+        await interaction.response.send_message(
+            embed=embed,
+            view=LeaveDeleteConfirmView(self.requester, self.owner_id, target),
+            ephemeral=True,
+        )
+
+    @discord.ui.button(label="⬅️ 返回請假管理", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_back_leave(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        embed = discord.Embed(
+            title="📝 屏大請假管理",
+            description="請選擇要查詢目前假單、檢視線上請假單、查看假別代碼、申請請假或撤回未核定假單。",
+            color=0x2B7DE9,
+        )
+        await interaction.response.edit_message(embed=embed, view=self.leave_view, attachments=[])
+
+
 class LeaveView(OwnerGuardView):
-    """Leave management hub: Query records, view ask list, view leave codes, submit application."""
+    """Leave management hub: Query records, view ask list, view leave codes, submit or delete leave."""
 
     def __init__(
         self,
@@ -589,6 +848,35 @@ class LeaveView(OwnerGuardView):
     @discord.ui.button(label="📝 申請請假", style=discord.ButtonStyle.success, row=0)
     async def btn_apply(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         await interaction.response.send_modal(LeaveApplyModal(self.requester, self.owner_id))
+
+    @discord.ui.button(label="🗑️ 撤回未核定假單", style=discord.ButtonStyle.danger, row=1)
+    async def btn_delete_pending(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        await interaction.response.defer()
+        try:
+            rows = await self.requester.get_leave_ask_list(status="A")
+            pending = [
+                r for r in rows
+                if str(r.get("check_M_TXT") or "").strip() != "已核定"
+                and str(r.get("check_M") or "").strip() != "1"
+            ]
+            if not pending:
+                embed = discord.Embed(
+                    title="🗑️ 撤回未核定假單",
+                    description="📭 目前沒有尚未批准（未核定）的線上假單可供撤回。",
+                    color=0x95A5A6,
+                )
+                await interaction.edit_original_response(embed=embed, view=self, attachments=[])
+                return
+
+            embed = build_leave_ask_list_embed(pending)
+            embed.title = "🗑️ 選擇要撤回刪除的未核定假單"
+            del_view = LeaveDeleteSelectView(self.requester, self.owner_id, pending, leave_view=self)
+            await interaction.edit_original_response(embed=embed, view=del_view, attachments=[])
+        except Exception as exc:
+            await interaction.edit_original_response(
+                embed=discord.Embed(title="❌ 取得未核定假單失敗", description=str(exc), color=0xE74C3C),
+                view=self,
+            )
 
     @discord.ui.button(label="🏠 返回主控台", style=discord.ButtonStyle.secondary, row=1)
     async def btn_back(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:

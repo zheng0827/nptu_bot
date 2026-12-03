@@ -340,6 +340,7 @@ class NptuRequester:
         *,
         force_refresh: bool = False,
         source: str | None = None,
+        demo_seed: int | None = None,
     ) -> dict[str, Any]:
         adapter = self.get_adapter(source)
         pairs, label = await self._resolve_semesters_for_scope(scope, year, term, source=source)
@@ -366,6 +367,10 @@ class NptuRequester:
                 continue
             records.extend(res)
 
+        if demo_seed is not None:
+            records = self._apply_demo_scores(records, demo_seed)
+            label = f"{label}（虛擬資料）"
+
         summary: ScoreSummary = summarize_scores(records)
         return {
             "scope": scope,
@@ -373,13 +378,52 @@ class NptuRequester:
             "semesters": pairs,
             "records": records,
             "summary": summary,
+            "demo_mode": demo_seed is not None,
         }
+
+    @staticmethod
+    def _apply_demo_scores(records: list[dict[str, Any]], seed: int) -> list[dict[str, Any]]:
+        """Keep real course info but replace scores/ranks with deterministic random 60~86 demo data."""
+        import hashlib
+        import random
+
+        by_sem: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        cloned: list[dict[str, Any]] = []
+        for rec in records:
+            item = dict(rec)
+            y = str(item.get("_year") or item.get("syear") or "")
+            t = str(item.get("_term") or item.get("seme") or "")
+            subj_key = str(item.get("subj_ID") or item.get("subj_CN") or "")
+            raw_key = f"{seed}:{y}:{t}:{subj_key}".encode("utf-8")
+            h = int.from_bytes(hashlib.sha256(raw_key).digest()[:8], "big")
+            rng = random.Random(h)
+            fake_score = rng.randint(60, 86)
+            item["score"] = f"{fake_score}.0"
+            item["score_TXT"] = str(fake_score)
+            item["pass_TXT"] = "是"
+            item["pass_YN"] = "Y"
+            cloned.append(item)
+            by_sem.setdefault((y, t), []).append(item)
+
+        # Recalculate consistent fake sco_AVG (avg, rank, conduct) per semester without leaking real stats
+        for (y, t), sem_rows in by_sem.items():
+            sem_summary = summarize_scores(sem_rows)
+            avg_val = sem_summary.weighted_score_avg or 75.0
+            meta_h = int.from_bytes(hashlib.sha256(f"{seed}:{y}:{t}:meta".encode("utf-8")).digest()[:8], "big")
+            meta_rng = random.Random(meta_h)
+            fake_rank = meta_rng.randint(10, 32)
+            fake_conduct = meta_rng.randint(82, 88)
+            fake_sco_avg = f"學業平均：{avg_val:.2f}  班級名次：{fake_rank}/51  操行成績：{fake_conduct}"
+            for row in sem_rows:
+                row["sco_AVG"] = fake_sco_avg
+        return cloned
 
     async def get_score_trend(
         self,
         *,
         force_refresh: bool = False,
         source: str | None = None,
+        demo_seed: int | None = None,
     ) -> dict[str, Any]:
         """Compute chronological per-semester averages & GPA and render a dark-theme line chart PNG."""
         adapter = self.get_adapter(source)
@@ -413,6 +457,8 @@ class NptuRequester:
 
         points: list[dict[str, Any]] = []
         all_records: list[dict[str, Any]] = []
+        import re
+
         for res in results:
             if isinstance(res, Exception):
                 logger.warning("Failed to fetch semester score for trend: %s", res)
@@ -420,12 +466,14 @@ class NptuRequester:
             y, t, rows = res
             if not rows:
                 continue
+            if demo_seed is not None:
+                enriched = [{**dict(r), "_year": y, "_term": t} for r in rows]
+                rows = self._apply_demo_scores(enriched, demo_seed)
             all_records.extend(rows)
             sem_summary = summarize_scores(rows)
             if sem_summary.weighted_score_avg is None:
                 continue
             label = f"{y}-暑" if t == "3" else f"{y}-{t}"
-            import re
             sco_avg = str(rows[0].get("sco_AVG") or "")
             m_rank = re.search(r"班級名次[：:]\s*([^\s]+)", sco_avg)
             m_cond = re.search(r"操行成績[：:]\s*([^\s]+)", sco_avg)
@@ -445,6 +493,8 @@ class NptuRequester:
 
         overall = summarize_scores(all_records)
         student_name = str((self.get_profile(source) or {}).get("std_CNAME") or "")
+        if demo_seed is not None:
+            student_name = f"{student_name}（虛擬資料）" if student_name else "虛擬資料"
         png_bytes = (
             await asyncio.to_thread(render_score_trend_png, points, overall, student_name)
             if points
@@ -454,6 +504,7 @@ class NptuRequester:
             "points": points,
             "overall": overall,
             "png_bytes": png_bytes,
+            "demo_mode": demo_seed is not None,
         }
 
     # =========================================================================
