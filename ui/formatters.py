@@ -372,15 +372,19 @@ def build_leave_ask_list_embed(rows: Sequence[Mapping[str, Any]]) -> discord.Emb
 
     lines: list[str] = []
     for idx, rec in enumerate(rows[:15], 1):
-        raw_dt = _pick(rec, "excuse_DT", "EXCUSE_DT", default="-")
-        dt_fmt = f"{raw_dt[:4]}/{raw_dt[4:6]}/{raw_dt[6:8]}" if len(raw_dt) == 8 and raw_dt.isdigit() else raw_dt
+        dt_fmt = _pick(rec, "excuse_FDT", default="")
+        if not dt_fmt or dt_fmt == "-":
+            raw_dt = _pick(rec, "excuse_DT", "EXCUSE_DT", default="-")
+            dt_fmt = f"{raw_dt[:4]}/{raw_dt[4:6]}/{raw_dt[6:8]}" if len(raw_dt) == 8 and raw_dt.isdigit() else raw_dt
         excuse_id = _pick(rec, "excuse_ID", "EXCUSE_ID", default="-")
-        excuse_name = LEAVE_TYPE_MAP.get(excuse_id.upper(), excuse_id)
+        excuse_name = _pick(rec, "excuse_ID_TXT", default="")
+        if not excuse_name or excuse_name == "-":
+            excuse_name = LEAVE_TYPE_MAP.get(excuse_id.upper(), excuse_id)
         sy = _pick(rec, "syear", default="")
         sm = _pick(rec, "seme", default="")
         reason = _pick(rec, "reason", "REASON", default="-")
-        lesson = _pick(rec, "lesson_ID", "LESSON_ID", default="")
-        status = _pick(rec, "status_TXT", "STATUS_TXT", "verify_TXT", default="")
+        lesson = _pick(rec, "lessona", "lesson_ID", "LESSON_ID", default="")
+        status = _pick(rec, "check_M_TXT", "status_TXT", "STATUS_TXT", "verify_TXT", default="")
 
         header = f"**{idx}.** `{dt_fmt}`｜**{excuse_name}** (`{excuse_id}`)"
         if sy != "-" and sm != "-":
@@ -388,7 +392,7 @@ def build_leave_ask_list_embed(rows: Sequence[Mapping[str, Any]]) -> discord.Emb
         if lesson and lesson != "-":
             header += f"｜節次 `{lesson}`"
         if status and status != "-":
-            header += f"｜狀態：{status}"
+            header += f"｜{status}"
         lines.append(f"{header}\n　事由：{_truncate(reason, 90)}")
 
     embed.description = _truncate("\n".join(lines), 3900)
@@ -429,7 +433,7 @@ def _format_course_time(course: Mapping[str, Any]) -> str:
     return week_txt or lesson_raw or _pick(course, "time_TXT", "TIME_TXT", default="-")
 
 
-def build_public_courses_embed(result: Mapping[str, Any], page: int = 0, page_size: int = 5) -> discord.Embed:
+def build_public_courses_embed(result: Mapping[str, Any], page: int = 0, page_size: int = 8) -> discord.Embed:
     courses: Sequence[Mapping[str, Any]] = result.get("courses") or []
     total_pages = max(1, (len(courses) + page_size - 1) // page_size)
     page = max(0, min(page, total_pages - 1))
@@ -437,7 +441,7 @@ def build_public_courses_embed(result: Mapping[str, Any], page: int = 0, page_si
 
     embed = discord.Embed(
         title=f"📚 全校課程查詢 — {result['year']} 學年第 {result['term']} 學期",
-        description="點擊下方對應課程按鈕即可快速檢視該課程完整資訊與大綱。",
+        description="使用下方 **📖 選擇課程** 下拉選單即可檢視該課程完整資訊與每週進度。",
         color=COLOR_PUBLIC,
     )
     if not chunk:

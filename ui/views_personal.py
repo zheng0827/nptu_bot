@@ -733,16 +733,18 @@ class LeaveDeleteSelectView(OwnerGuardView):
 
         options: list[discord.SelectOption] = []
         for idx, rec in enumerate(self.rows):
-            dt = str(rec.get("excuse_DT") or rec.get("EXCUSE_DT") or "-").strip()
+            dt = str(rec.get("excuse_FDT") or rec.get("excuse_DT") or rec.get("EXCUSE_DT") or "-").strip()
             eid = str(rec.get("excuse_ID") or rec.get("EXCUSE_ID") or "-").strip()
-            ename = LEAVE_TYPE_MAP.get(eid.upper(), str(rec.get("excuse_TXT") or eid))
-            lesson = str(rec.get("lesson_ID") or rec.get("LESSON_ID") or "").strip()
+            ename = str(rec.get("excuse_ID_TXT") or LEAVE_TYPE_MAP.get(eid.upper(), rec.get("excuse_TXT") or eid))
+            lesson = str(rec.get("lessona") or rec.get("lesson_ID") or rec.get("LESSON_ID") or "").strip()
+            status = str(rec.get("check_M_TXT") or "").strip()
             reason = str(rec.get("reason") or rec.get("REASON") or "無填寫事由").strip()
             label = f"{dt}｜{ename}｜節次 {lesson or '-'}"
+            desc = f"[{status}] {reason}" if status else reason
             options.append(
                 discord.SelectOption(
                     label=label[:100],
-                    description=reason[:100],
+                    description=desc[:100],
                     value=str(idx),
                 )
             )
@@ -758,9 +760,14 @@ class LeaveDeleteSelectView(OwnerGuardView):
         raw_dt = str(rec.get("excuse_DT") or rec.get("EXCUSE_DT") or "").strip()
         excuse_date = "".join(ch for ch in raw_dt if ch.isdigit()) or raw_dt
         excuse_id = str(rec.get("excuse_ID") or rec.get("EXCUSE_ID") or "").strip()
-        lesson_id = str(rec.get("lesson_ID") or rec.get("LESSON_ID") or "").strip()
+        raw_lesson = str(rec.get("lessona") or rec.get("lesson_ID") or rec.get("LESSON_ID") or "").strip()
+        try:
+            lesson_id = _normalize_lesson_ids(raw_lesson) if raw_lesson else ""
+        except ValueError:
+            lesson_id = raw_lesson
         file_pk = str(rec.get("file_PK") or rec.get("FILE_PK") or "").strip()
         reason = str(rec.get("reason") or rec.get("REASON") or "-").strip()
+        excuse_name = str(rec.get("excuse_ID_TXT") or LEAVE_TYPE_MAP.get(excuse_id.upper(), excuse_id))
 
         target = {
             "excuse_date": excuse_date,
@@ -772,8 +779,8 @@ class LeaveDeleteSelectView(OwnerGuardView):
             title="⚠️ 請確認是否撤回此筆假單",
             description=(
                 f"• **日期**：`{excuse_date}`\n"
-                f"• **假別**：`{LEAVE_TYPE_MAP.get(excuse_id.upper(), excuse_id)}` (`{excuse_id}`)\n"
-                f"• **節次**：`{lesson_id or '-'}`\n"
+                f"• **假別**：`{excuse_name}` (`{excuse_id}`)\n"
+                f"• **節次**：`{raw_lesson or '-'}`（系統代碼：`{lesson_id or '-'}`）\n"
                 f"• **事由**：{reason}"
             ),
             color=0xE74C3C,

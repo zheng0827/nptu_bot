@@ -17,11 +17,58 @@ from ui.formatters import (
 BackCallback = Callable[[discord.Interaction], Coroutine[Any, Any, None]]
 
 
-class CourseSearchModal(discord.ui.Modal, title="📚 免登入全校課程查詢"):
-    subject_name = discord.ui.TextInput(label="課程名稱關鍵字", placeholder="例如：資料結構（可留空）", required=False)
-    teacher_name = discord.ui.TextInput(label="授課教師", placeholder="例如：王小明（可留空）", required=False)
-    week_id = discord.ui.TextInput(label="星期 (1~7)", placeholder="1=星期一 ... 7=星期日（可留空）", required=False)
-    year_term = discord.ui.TextInput(label="學年-學期 (留空自動抓最新)", placeholder="例如：114-2", required=False)
+def _resolve_dept_id(depts: list[dict[str, Any]], query: str) -> str:
+    """Resolve a user-typed department name or code into NPTU deptID."""
+    q = query.strip()
+    if not q:
+        return ""
+    q_lower = q.lower()
+    for d in depts:
+        for id_key in ("deptID", "DEPT_ID", "divs_ID", "DIVS_ID", "id", "ID", "CODE", "code"):
+            val = str(d.get(id_key) or "").strip()
+            if val and val.lower() == q_lower:
+                return val
+    for d in depts:
+        name = " ".join(
+            str(d.get(k) or "")
+            for k in ("deptName", "DEPT_NAME", "divs_CNAME", "DIVS_CNAME", "name", "NAME", "CNAME")
+        ).lower()
+        if q_lower in name:
+            for id_key in ("deptID", "DEPT_ID", "divs_ID", "DIVS_ID", "id", "ID", "CODE", "code"):
+                val = str(d.get(id_key) or "").strip()
+                if val:
+                    return val
+    return q
+
+
+def _parse_week_and_lessons(raw: str) -> tuple[str, str, str]:
+    """Parse inputs like '3', '3 01-04', '01-04', or '2 5-7' into (weekID, lessonStartID, lessonEndID)."""
+    text = raw.strip()
+    if not text:
+        return "", "", ""
+    tokens = text.replace("～", "-").replace("~", "-").split()
+    week_id = ""
+    lesson_start = ""
+    lesson_end = ""
+    for tok in tokens:
+        if "-" in tok:
+            parts = tok.split("-", 1)
+            lesson_start = parts[0].strip().zfill(2) if parts[0].strip().isdigit() else parts[0].strip().upper()
+            lesson_end = parts[1].strip().zfill(2) if parts[1].strip().isdigit() else parts[1].strip().upper()
+        elif not week_id and tok in {"1", "2", "3", "4", "5", "6", "7"}:
+            week_id = tok
+        elif not lesson_start:
+            lesson_start = tok.zfill(2) if tok.isdigit() else tok.upper()
+            lesson_end = lesson_start
+    return week_id, lesson_start, lesson_end
+
+
+class CourseSearchModal(discord.ui.Modal, title="📚 免登入全校課程進階搜尋"):
+    subject_name = discord.ui.TextInput(label="課程名稱關鍵字（可留空）", placeholder="例如：資料結構 / 量子", required=False)
+    teacher_name = discord.ui.TextInput(label="授課教師（可留空）", placeholder="例如：郭柏辰", required=False)
+    dept_query = discord.ui.TextInput(label="系所名稱或代碼（可留空）", placeholder="例如：電腦科學 / 應物 / 34CM", required=False)
+    week_lesson = discord.ui.TextInput(label="星期與節次（可留空）", placeholder="例如：3 或 3 01-04（週三第1~4節）", required=False)
+    year_term = discord.ui.TextInput(label="學年-學期（留空自動抓最新）", placeholder="例如：115-1", required=False)
 
     def __init__(self, requester: NptuRequester, on_back: BackCallback | None = None):
         super().__init__()
@@ -37,14 +84,24 @@ class CourseSearchModal(discord.ui.Modal, title="📚 免登入全校課程查�
             parts = yt.split("-", 1)
             year, term = parts[0].strip(), parts[1].strip()
         try:
+            dept_id = ""
+            dept_raw = str(self.dept_query.value or "").strip()
+            if dept_raw:
+                depts = await self.requester.get_course_departments(year=year)
+                dept_id = _resolve_dept_id(depts, dept_raw)
+
+            week_id, lesson_start, lesson_end = _parse_week_and_lessons(str(self.week_lesson.value or ""))
             res = await self.requester.query_school_courses(
                 year=year,
                 term=term,
                 subjectName=str(self.subject_name.value or "").strip(),
                 teacherName=str(self.teacher_name.value or "").strip(),
-                weekID=str(self.week_id.value or "").strip(),
+                deptID=dept_id,
+                weekID=week_id,
+                lessonStartID=lesson_start,
+                lessonEndID=lesson_end,
             )
-            view = CourseQueryView(self.requester, res, on_back=self.on_back)
+            view = CourseQueryView(self.requester, res, page=0, on_back=self.on_back)
             await interaction.edit_original_response(embed=build_public_courses_embed(res, page=0), view=view, attachments=[])
         except Exception as exc:
             await interaction.edit_original_response(
@@ -104,9 +161,9 @@ class CourseDetailView(discord.ui.View):
 
 
 class CourseQueryView(discord.ui.View):
-    """Paginated public course container with a quick-lookup detail button for each displayed course."""
+    """Public course query panel: quick week/all-courses lookup + course-detail Select + advanced modal."""
 
-    PAGE_SIZE = 5
+    PAGE_SIZE = 8
 
     def __init__(
         self,
@@ -120,55 +177,118 @@ class CourseQueryView(discord.ui.View):
         self.result = result
         self.on_back = on_back
         self.page = page
-        self._build_course_buttons()
+        self._build_selects()
 
-    def _build_course_buttons(self) -> None:
-        if not self.result:
-            return
-        courses = self.result.get("courses") or []
-        start = self.page * self.PAGE_SIZE
-        chunk = courses[start : start + self.PAGE_SIZE]
-        for idx, course in enumerate(chunk, start=1):
-            name = str(course.get("subj_CNAME") or course.get("subj_CN") or f"課程{idx}").strip()
-            open_id = str(course.get("open_ID") or course.get("plan_OPEN_ID") or "").strip()
-            if not open_id:
-                continue
-            short_label = f"{idx}. {name}"
-            if len(short_label) > 22:
-                short_label = short_label[:21] + "…"
-            btn = discord.ui.Button(
-                label=short_label,
-                style=discord.ButtonStyle.success,
-                row=0,
+    def _build_selects(self) -> None:
+        # Row 0: Course detail selector when results are loaded
+        if self.result:
+            courses = self.result.get("courses") or []
+            start = self.page * self.PAGE_SIZE
+            chunk = courses[start : start + self.PAGE_SIZE]
+            course_opts: list[discord.SelectOption] = []
+            for idx, course in enumerate(chunk, start=1):
+                name = str(course.get("subj_CNAME") or course.get("subj_CN") or f"課程{idx}").strip()
+                teacher = str(course.get("emp_CNAME") or "-").strip()
+                room = str(course.get("room_CNAME") or "-").split("(")[0].strip()
+                open_id = str(course.get("open_ID") or course.get("plan_OPEN_ID") or "").strip()
+                if not open_id:
+                    continue
+                course_opts.append(
+                    discord.SelectOption(
+                        label=f"{idx}. {name}"[:100],
+                        description=f"教師：{teacher}｜教室：{room}｜{open_id}"[:100],
+                        value=open_id,
+                    )
+                )
+            if course_opts:
+                course_sel = discord.ui.Select(
+                    placeholder="📖 選擇課程查看完整資訊與每週進度...",
+                    options=course_opts,
+                    row=0,
+                )
+                course_sel.callback = self._on_select_course
+                self.add_item(course_sel)
+
+        # Row 1: Quick week / all-courses filter dropdown
+        cur_week = str((self.result or {}).get("filters", {}).get("weekID") or "")
+        week_opts = [
+            discord.SelectOption(label="📋 全部開課（不限星期）", value="ALL", default=(bool(self.result) and not cur_week)),
+            discord.SelectOption(label="星期一開課", value="1", default=(cur_week == "1")),
+            discord.SelectOption(label="星期二開課", value="2", default=(cur_week == "2")),
+            discord.SelectOption(label="星期三開課", value="3", default=(cur_week == "3")),
+            discord.SelectOption(label="星期四開課", value="4", default=(cur_week == "4")),
+            discord.SelectOption(label="星期五開課", value="5", default=(cur_week == "5")),
+            discord.SelectOption(label="星期六開課", value="6", default=(cur_week == "6")),
+            discord.SelectOption(label="星期日開課", value="7", default=(cur_week == "7")),
+        ]
+        week_sel = discord.ui.Select(
+            placeholder="🗓️ 快速依星期瀏覽全校課表...",
+            options=week_opts,
+            row=1,
+        )
+        week_sel.callback = self._on_quick_week
+        self.add_item(week_sel)
+
+    async def _on_select_course(self, interaction: discord.Interaction) -> None:
+        open_id = interaction.data["values"][0]
+        await interaction.response.defer()
+        try:
+            detail = await self.requester.get_course_detail(open_id)
+            embed = build_course_detail_embed(detail, show_syllabus=False)
+            detail_view = CourseDetailView(
+                self.requester,
+                detail,
+                self.result,
+                self.page,
+                on_back=self.on_back,
+            )
+            await interaction.edit_original_response(embed=embed, view=detail_view, attachments=[])
+        except Exception as exc:
+            await interaction.edit_original_response(
+                embed=discord.Embed(title="❌ 查詢課程詳情失敗", description=str(exc), color=0xE74C3C),
+                view=self,
             )
 
-            async def _make_cb(interaction: discord.Interaction, oid: str = open_id) -> None:
-                await interaction.response.defer()
-                try:
-                    detail = await self.requester.get_course_detail(oid)
-                    embed = build_course_detail_embed(detail, show_syllabus=False)
-                    detail_view = CourseDetailView(
-                        self.requester,
-                        detail,
-                        self.result,
-                        self.page,
-                        on_back=self.on_back,
-                    )
-                    await interaction.edit_original_response(embed=embed, view=detail_view, attachments=[])
-                except Exception as exc:
-                    await interaction.edit_original_response(
-                        embed=discord.Embed(title="❌ 查詢課程詳情失敗", description=str(exc), color=0xE74C3C),
-                        view=self,
-                    )
+    async def _on_quick_week(self, interaction: discord.Interaction) -> None:
+        val = interaction.data["values"][0]
+        await interaction.response.defer()
+        try:
+            filters = {} if val == "ALL" else {"weekID": val}
+            res = await self.requester.query_school_courses(**filters)
+            new_view = CourseQueryView(self.requester, res, page=0, on_back=self.on_back)
+            await interaction.edit_original_response(
+                embed=build_public_courses_embed(res, page=0),
+                view=new_view,
+                attachments=[],
+            )
+        except Exception as exc:
+            await interaction.edit_original_response(
+                embed=discord.Embed(title="❌ 查詢全校課表失敗", description=str(exc), color=0xE74C3C),
+                view=self,
+            )
 
-            btn.callback = _make_cb
-            self.add_item(btn)
+    @discord.ui.button(label="📋 查詢全校課表", style=discord.ButtonStyle.success, row=2)
+    async def btn_all_courses(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        await interaction.response.defer()
+        try:
+            res = await self.requester.query_school_courses()
+            new_view = CourseQueryView(self.requester, res, page=0, on_back=self.on_back)
+            await interaction.edit_original_response(
+                embed=build_public_courses_embed(res, page=0),
+                view=new_view,
+                attachments=[],
+            )
+        except Exception as exc:
+            await interaction.edit_original_response(
+                embed=discord.Embed(title="❌ 查詢全校課表失敗", description=str(exc), color=0xE74C3C),
+                view=self,
+            )
 
-    @discord.ui.button(label="🔍 搜尋課程", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="🔍 進階條件搜尋", style=discord.ButtonStyle.primary, row=2)
     async def btn_search(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         await interaction.response.send_modal(CourseSearchModal(self.requester, on_back=self.on_back))
 
-    @discord.ui.button(label="◀ 上頁", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="◀ 上頁", style=discord.ButtonStyle.secondary, row=2)
     async def btn_prev(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if self.result and self.page > 0:
             new_page = self.page - 1
@@ -180,7 +300,7 @@ class CourseQueryView(discord.ui.View):
         else:
             await interaction.response.defer()
 
-    @discord.ui.button(label="下頁 ▶", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="下頁 ▶", style=discord.ButtonStyle.secondary, row=2)
     async def btn_next(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if self.result:
             total = len(self.result.get("courses") or [])
@@ -194,7 +314,7 @@ class CourseQueryView(discord.ui.View):
                 return
         await interaction.response.defer()
 
-    @discord.ui.button(label="🏠 返回主控台", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🏠 返回主控台", style=discord.ButtonStyle.secondary, row=2)
     async def btn_back(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if self.on_back:
             await self.on_back(interaction)

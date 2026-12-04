@@ -19,7 +19,7 @@ from ui.views_personal import (
     ScheduleView,
     ScoreView,
 )
-from ui.views_public import CourseSearchModal
+from ui.views_public import CourseQueryView
 
 
 class MainPanelView(discord.ui.View):
@@ -173,7 +173,19 @@ class MainPanelView(discord.ui.View):
 
     @discord.ui.button(label="📚 課程查詢", style=discord.ButtonStyle.success, row=1)
     async def btn_public_course(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        await interaction.response.send_modal(CourseSearchModal(self.requester, on_back=self.return_to_main))
+        embed = discord.Embed(
+            title="📚 屏大全校課程查詢（免登入）",
+            description=(
+                "可透過下方操作查詢課程：\n"
+                "• **🗓️ 星期下拉選單**：快速瀏覽全部或指定星期的全校開課\n"
+                "• **📋 查詢全校課表**：直接載入本學期整體開課清單\n"
+                "• **🔍 進階條件搜尋**：依課名、教師、系所、星期與節次、學期篩選\n"
+                "查詢到課表後，可直接用選單挑選課程查看完整資訊與每週進度。"
+            ),
+            color=0x1ABC9C,
+        )
+        view = CourseQueryView(self.requester, on_back=self.return_to_main)
+        await interaction.response.edit_message(embed=embed, view=view, attachments=[])
 
     @discord.ui.button(label="🔔 切換DM推播", style=discord.ButtonStyle.secondary, row=1)
     async def btn_toggle_notify(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:

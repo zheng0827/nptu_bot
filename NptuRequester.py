@@ -652,6 +652,31 @@ class NptuRequester:
                 return year, term
         raise NPTUError("無法自動取得公開開課學期，請手動指定學年與學期。")
 
+    async def get_course_departments(self, year: str | None = None, source: str | None = None) -> list[dict[str, Any]]:
+        adapter = self.get_adapter(source)
+        if not year:
+            year, _ = await self.get_public_latest_year_term(source=source)
+        raw = await self._cached(
+            f"{adapter.source_name}:pub_course_depts:{year}",
+            lambda: adapter.get_course_departments(str(year)),
+            ttl=3600,
+        )
+        if isinstance(raw, list):
+            return [d for d in raw if isinstance(d, dict)]
+        if isinstance(raw, dict):
+            for val in raw.values():
+                if isinstance(val, list):
+                    return [d for d in val if isinstance(d, dict)]
+        return []
+
+    async def get_course_basic_data(self, source: str | None = None) -> Any:
+        adapter = self.get_adapter(source)
+        return await self._cached(
+            f"{adapter.source_name}:pub_course_basic",
+            adapter.get_course_basic_data,
+            ttl=3600,
+        )
+
     async def query_school_courses(
         self,
         year: str | None = None,
