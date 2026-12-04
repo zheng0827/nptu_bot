@@ -26,6 +26,7 @@ from ui.formatters import (
     build_score_trend_embed,
     build_scores_embed,
 )
+from ui.features import supports
 from ui.panel import MainPanelView
 from ui.views_personal import (
     AttendanceView,
@@ -403,6 +404,16 @@ class NptuBot(discord.Client):
                 panel = MainPanelView(self.requester, self.owner_id)
                 view = LibraryView(self.requester, on_back=panel.return_to_main)
                 if open_time or (not qtext.strip() and not bib_id.strip()):
+                    if not supports(self.requester, "library_open_time"):
+                        await interaction.followup.send(
+                            embed=discord.Embed(
+                                title="📖 屏大圖書館館藏查詢",
+                                description="目前的資料來源不支援開館時間查詢，請輸入 `qtext` 關鍵字搜尋館藏，或用 `bib_id` 查詢館藏明細。",
+                                color=0x1ABC9C,
+                            ),
+                            view=view,
+                        )
+                        return
                     data = await self.requester.get_library_open_time()
                     embed = build_generic_personal_embed("🕒 屏大圖書館開館時間", data, "查無開館時間。")
                     await interaction.followup.send(embed=embed, view=view)
@@ -515,3 +526,7 @@ class NptuBot(discord.Client):
                 )
             except Exception as exc:
                 await interaction.followup.send(f"❌ 操作失敗：{exc}", ephemeral=True)
+
+        # 目前資料來源做不到的指令不註冊（tree.sync() 時會一併從 Discord 移除）
+        if not supports(self.requester, "classroom"):
+            tree.remove_command("classroom")

@@ -6,6 +6,7 @@ from typing import Any, Callable, Coroutine
 import discord
 
 from NptuRequester import NptuRequester
+from ui.features import supports
 from ui.formatters import (
     build_classroom_embed,
     build_course_detail_embed,
@@ -177,6 +178,10 @@ class CourseQueryView(discord.ui.View):
         self.result = result
         self.on_back = on_back
         self.page = page
+        self._browse_all = supports(requester, "course_browse_all")
+        if not self._browse_all:
+            # 網站來源必須輸入課名或教師才能查詢，隱藏「查詢全校課表」
+            self.remove_item(self.btn_all_courses)
         self._build_selects()
 
     def _build_selects(self) -> None:
@@ -209,7 +214,9 @@ class CourseQueryView(discord.ui.View):
                 course_sel.callback = self._on_select_course
                 self.add_item(course_sel)
 
-        # Row 1: Quick week / all-courses filter dropdown
+        # Row 1: Quick week / all-courses filter dropdown（來源不支援瀏覽全校課表時不顯示）
+        if not self._browse_all:
+            return
         cur_week = str((self.result or {}).get("filters", {}).get("weekID") or "")
         week_opts = [
             discord.SelectOption(label="📋 全部開課（不限星期）", value="ALL", default=(bool(self.result) and not cur_week)),
@@ -356,6 +363,8 @@ class LibraryView(discord.ui.View):
         super().__init__(timeout=300)
         self.requester = requester
         self.on_back = on_back
+        if not supports(requester, "library_open_time"):
+            self.remove_item(self.btn_open_time)
 
     @discord.ui.button(label="🔍 搜尋館藏", style=discord.ButtonStyle.primary)
     async def btn_search(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:

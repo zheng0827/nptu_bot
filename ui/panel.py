@@ -7,6 +7,7 @@ import random
 import discord
 
 from NptuRequester import NptuRequester
+from ui.features import supports
 from ui.formatters import (
     build_generic_personal_embed,
     build_main_panel_embed,
@@ -173,15 +174,21 @@ class MainPanelView(discord.ui.View):
 
     @discord.ui.button(label="📚 課程查詢", style=discord.ButtonStyle.success, row=1)
     async def btn_public_course(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        embed = discord.Embed(
-            title="📚 屏大全校課程查詢（免登入）",
-            description=(
+        if supports(self.requester, "course_browse_all"):
+            guide = (
                 "可透過下方操作查詢課程：\n"
                 "• **🗓️ 星期下拉選單**：快速瀏覽全部或指定星期的全校開課\n"
                 "• **📋 查詢全校課表**：直接載入本學期整體開課清單\n"
                 "• **🔍 進階條件搜尋**：依課名、教師、系所、星期與節次、學期篩選\n"
-                "查詢到課表後，可直接用選單挑選課程查看完整資訊與每週進度。"
-            ),
+            )
+        else:
+            guide = (
+                "可透過下方操作查詢課程：\n"
+                "• **🔍 進階條件搜尋**：輸入課名或教師（必填其一），可再加上系所、星期與節次、學期篩選\n"
+            )
+        embed = discord.Embed(
+            title="📚 屏大全校課程查詢（免登入）",
+            description=guide + "查詢到課表後，可直接用選單挑選課程查看完整資訊與每週進度。",
             color=0x1ABC9C,
         )
         view = CourseQueryView(self.requester, on_back=self.return_to_main)
