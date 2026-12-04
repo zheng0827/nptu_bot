@@ -673,12 +673,46 @@ class LeaveDeleteConfirmView(OwnerGuardView):
     async def btn_confirm(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         await interaction.response.defer()
         try:
-            res = await self.requester.delete_leave(
-                excuse_date=self.target["excuse_date"],
-                excuse_id=self.target["excuse_id"],
-                lesson_id=self.target["lesson_id"],
-                file_pk=self.target["file_pk"],
-            )
+            raw_lesson = self.target.get("raw_lesson") or self.target["lesson_id"]
+            norm_lesson = self.target["lesson_id"]
+
+            async def _call_delete(lid: str) -> dict[str, Any]:
+                return await self.requester.delete_leave(
+                    excuse_date=self.target["excuse_date"],
+                    excuse_id=self.target["excuse_id"],
+                    lesson_id=lid,
+                    file_pk=self.target["file_pk"],
+                )
+
+            def _is_323(resp: Any) -> bool:
+                if not isinstance(resp, dict) or resp.get("result") is not False:
+                    return False
+                data = resp.get("data") if isinstance(resp.get("data"), dict) else {}
+                return str(data.get("errorCode") or "") == "323"
+
+            # 1) Try exact lessona string from getStudentLeaveListForAsk (e.g., "M,01,02,03,04")
+            res = await _call_delete(raw_lesson)
+
+            # 2) If server returns 323 (0 rows matched) and multiple lessons exist, delete per-lesson
+            if _is_323(res) and "," in raw_lesson:
+                raw_parts = [p.strip() for p in raw_lesson.split(",") if p.strip()]
+                norm_parts = [p.strip() for p in norm_lesson.split(",") if p.strip()]
+
+                # Probe first lesson in normalized ID format (e.g. "78") then raw format (e.g. "M")
+                probe = await _call_delete(norm_parts[0])
+                if not _is_323(probe):
+                    res = probe
+                    for part in norm_parts[1:]:
+                        res = await _call_delete(part)
+                else:
+                    probe_raw = await _call_delete(raw_parts[0])
+                    if not _is_323(probe_raw):
+                        res = probe_raw
+                        for part in raw_parts[1:]:
+                            res = await _call_delete(part)
+                    else:
+                        res = probe_raw
+
             if isinstance(res, dict) and res.get("result") is False:
                 data = res.get("data") if isinstance(res.get("data"), dict) else {}
                 code = data.get("errorCode", "unknown")
@@ -697,7 +731,7 @@ class LeaveDeleteConfirmView(OwnerGuardView):
                 description=(
                     f"• **日期**：`{self.target['excuse_date']}`\n"
                     f"• **假別**：`{LEAVE_TYPE_MAP.get(self.target['excuse_id'], self.target['excuse_id'])}`\n"
-                    f"• **節次**：`{self.target['lesson_id'] or '-'}`"
+                    f"• **節次**：`{raw_lesson or '-'}`"
                 ),
                 color=0x2ECC71,
             )
@@ -772,6 +806,7 @@ class LeaveDeleteSelectView(OwnerGuardView):
         target = {
             "excuse_date": excuse_date,
             "excuse_id": excuse_id,
+            "raw_lesson": raw_lesson,
             "lesson_id": lesson_id,
             "file_pk": file_pk,
         }
@@ -780,7 +815,7 @@ class LeaveDeleteSelectView(OwnerGuardView):
             description=(
                 f"• **日期**：`{excuse_date}`\n"
                 f"• **假別**：`{excuse_name}` (`{excuse_id}`)\n"
-                f"• **節次**：`{raw_lesson or '-'}`（系統代碼：`{lesson_id or '-'}`）\n"
+                f"• **節次**：`{raw_lesson or '-'}`\n"
                 f"• **事由**：{reason}"
             ),
             color=0xE74C3C,
