@@ -351,24 +351,38 @@ class NptuBot(discord.Client):
             open_id: str = "",
         ) -> None:
             panel = MainPanelView(self.requester, self.owner_id)
+            await interaction.response.defer()
+            filter_options = None
+            try:
+                filter_options = await self.requester.get_course_filter_options(year=year)
+            except Exception:
+                filter_options = None
+
             if not any([subject_name.strip(), teacher_name.strip(), week_id.strip(), open_id.strip(), year, term]):
                 embed = discord.Embed(
                     title="📚 屏大全校課程查詢（免登入）",
-                    description="點擊下方 **🔍 搜尋課程** 按鈕輸入關鍵字（課名、教師、星期、學期），查詢結果的每堂課程都會附上快速詳情按鈕。",
+                    description=(
+                        "可透過下方下拉選單直接查詢 **系所整系開課**、**共選／通識課程**、**指定星期開課**，"
+                        "或點擊 **🔍 進階條件搜尋** 輸入關鍵字；查詢結果可直接選取課程查看完整大綱。"
+                    ),
                     color=0x1ABC9C,
                 )
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     embed=embed,
-                    view=CourseQueryView(self.requester, on_back=panel.return_to_main),
+                    view=CourseQueryView(self.requester, on_back=panel.return_to_main, filter_options=filter_options),
                 )
                 return
 
-            await interaction.response.defer()
             try:
                 if open_id.strip():
                     detail = await self.requester.get_course_detail(open_id.strip())
                     embed = build_course_detail_embed(detail, show_syllabus=False)
-                    view = CourseDetailView(self.requester, detail, on_back=panel.return_to_main)
+                    view = CourseDetailView(
+                        self.requester,
+                        detail,
+                        on_back=panel.return_to_main,
+                        filter_options=filter_options,
+                    )
                     await interaction.followup.send(embed=embed, view=view)
                     return
                 res = await self.requester.query_school_courses(
@@ -378,7 +392,13 @@ class NptuBot(discord.Client):
                     teacherName=teacher_name,
                     weekID=week_id,
                 )
-                view = CourseQueryView(self.requester, res, page=0, on_back=panel.return_to_main)
+                view = CourseQueryView(
+                    self.requester,
+                    res,
+                    page=0,
+                    on_back=panel.return_to_main,
+                    filter_options=filter_options,
+                )
                 await interaction.followup.send(embed=build_public_courses_embed(res, page=0), view=view)
             except Exception as exc:
                 await interaction.followup.send(
@@ -468,10 +488,12 @@ class NptuBot(discord.Client):
 
         # === Owner Utility Commands ===
         @tree.command(name="notify", description="管理成績與請假 DM 異動推播通知（僅限擁有者）")
-        @app_commands.describe(action="status(檢視狀態) / toggle(開關推播) / check_now(立即檢查並發送DM)")
+        @app_commands.describe(
+            action="status(檢視狀態) / toggle(開關推播) / check_now(立即檢查) / demo_test(發送模擬DM推播供簡報截圖)"
+        )
         async def cmd_notify(
             interaction: discord.Interaction,
-            action: Literal["status", "toggle", "check_now"] = "status",
+            action: Literal["status", "toggle", "check_now", "demo_test"] = "status",
         ) -> None:
             if not await self._require_owner(interaction):
                 return
@@ -480,6 +502,65 @@ class NptuBot(discord.Client):
                 self.requester.storage.set_setting("notify_enabled", not cur)
                 state = "已開啟" if not cur else "已暫停"
                 await interaction.response.send_message(f"🔔 DM 異動推播通知：**{state}**。", ephemeral=True)
+                return
+            if action == "demo_test":
+                await interaction.response.defer(ephemeral=True)
+                import random
+
+                # Build realistic demo score updates (60~86, using current schedule names if available)
+                demo_courses: list[tuple[str, str, str]] = []
+                try:
+                    sched = await self.requester.get_schedule()
+                    seen_names: set[str] = set()
+                    for c in sched.get("courses") or []:
+                        cname = str(c.get("subj_CNAME") or "").strip()
+                        cid = str(c.get("subj_ID") or c.get("plan_OPEN_ID") or "").strip()
+                        if cname and cname not in seen_names:
+                            seen_names.add(cname)
+                            demo_courses.append((cid or "COS3001", cname, str(c.get("credits") or "3")))
+                        if len(demo_courses) >= 2:
+                            break
+                except Exception:
+                    pass
+                if not demo_courses:
+                    demo_courses = [
+                        ("COS3051", "大數據分析程式設計", "3"),
+                        ("COS3058", "系統程式設計", "3"),
+                    ]
+                mock_score_changes = [
+                    {
+                        "subj_ID": cid,
+                        "subj_CN": cname,
+                        "old_score": "尚未結算",
+                        "score": str(random.randint(68, 86)),
+                        "credits": cred,
+                    }
+                    for cid, cname, cred in demo_courses
+                ]
+                mock_leave_changes = [
+                    {
+                        "change_type": "status_changed",
+                        "old_status": "導師未審",
+                        "status": "已核定",
+                        "raw": {
+                            "excuse_DT": "115-12-05",
+                            "excuse_NAME": "病假",
+                            "EXCUSE_ID": "C",
+                        },
+                    }
+                ]
+                ok1 = await self._send_owner_dm(build_score_notify_embed(mock_score_changes))
+                ok2 = await self._send_owner_dm(build_leave_notify_embed(mock_leave_changes))
+                if ok1 and ok2:
+                    await interaction.followup.send(
+                        "✅ 已發送模擬「新成績通知」與「請假狀態異動通知」至你的 DM（未寫入任何學校資料或快照）。",
+                        ephemeral=True,
+                    )
+                else:
+                    await interaction.followup.send(
+                        "⚠️ 發送 DM 失敗，請確認 `.env` 已設定正確的 `DISCORD_OWNER_ID` 且未關閉伺服器私訊權限。",
+                        ephemeral=True,
+                    )
                 return
             if action == "check_now":
                 await interaction.response.defer(ephemeral=True)

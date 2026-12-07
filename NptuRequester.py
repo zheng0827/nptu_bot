@@ -677,6 +677,84 @@ class NptuRequester:
             ttl=3600,
         )
 
+    async def get_course_filter_options(
+        self,
+        year: str | None = None,
+        source: str | None = None,
+    ) -> dict[str, list[dict[str, str]]]:
+        """Extract normalized (id, name) lists for departments (deptID) and common courses (commonID)."""
+
+        def _extract_pair(item: dict[str, Any]) -> tuple[str, str]:
+            id_val = ""
+            for k in (
+                "deptID", "DEPT_ID", "divs_ID", "DIVS_ID", "commonID", "COMMON_ID",
+                "CODE", "code", "id", "ID", "value", "VALUE",
+            ):
+                if item.get(k) not in (None, ""):
+                    id_val = str(item[k]).strip()
+                    break
+            name_val = ""
+            for k in (
+                "deptName", "DEPT_NAME", "divs_CNAME", "DIVS_CNAME", "commonName", "COMMON_NAME",
+                "NAME", "name", "CNAME", "cname", "TXT", "txt", "label", "title",
+            ):
+                if item.get(k) not in (None, ""):
+                    name_val = str(item[k]).strip()
+                    break
+            if not id_val or not name_val:
+                # Fallback: pick first two non-empty scalar values
+                scalars = [str(v).strip() for v in item.values() if isinstance(v, (str, int, float)) and str(v).strip()]
+                if len(scalars) >= 2:
+                    id_val = id_val or scalars[0]
+                    name_val = name_val or scalars[1]
+            return id_val, name_val
+
+        raw_depts, raw_basic = await asyncio.gather(
+            self.get_course_departments(year=year, source=source),
+            self.get_course_basic_data(source=source),
+            return_exceptions=True,
+        )
+
+        departments: list[dict[str, str]] = []
+        seen_d: set[str] = set()
+        if isinstance(raw_depts, list):
+            for entry in raw_depts:
+                if not isinstance(entry, dict):
+                    continue
+                did, dname = _extract_pair(entry)
+                if did and dname and did not in seen_d:
+                    seen_d.add(did)
+                    departments.append({"id": did, "name": dname})
+
+        commons: list[dict[str, str]] = []
+        seen_c: set[str] = set()
+        if isinstance(raw_basic, dict):
+            # Look for common-course list key first (e.g. commonList, commonCourseList, etc.)
+            candidate_lists: list[list[Any]] = []
+            for k, v in raw_basic.items():
+                if isinstance(v, list) and any(tok in k.lower() for tok in ("common", "general", "gec", "comm")):
+                    candidate_lists.append(v)
+            # Also check nested dept list in basic_data if raw_depts was empty
+            if not departments:
+                for k, v in raw_basic.items():
+                    if isinstance(v, list) and any(tok in k.lower() for tok in ("dept", "div")):
+                        for entry in v:
+                            if isinstance(entry, dict):
+                                did, dname = _extract_pair(entry)
+                                if did and dname and did not in seen_d:
+                                    seen_d.add(did)
+                                    departments.append({"id": did, "name": dname})
+            for lst in candidate_lists:
+                for entry in lst:
+                    if not isinstance(entry, dict):
+                        continue
+                    cid, cname = _extract_pair(entry)
+                    if cid and cname and cid not in seen_c:
+                        seen_c.add(cid)
+                        commons.append({"id": cid, "name": cname})
+
+        return {"departments": departments, "commons": commons}
+
     async def query_school_courses(
         self,
         year: str | None = None,
