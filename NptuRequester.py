@@ -632,47 +632,126 @@ class NptuRequester:
     async def get_public_course_year_term(self, source: str | None = None) -> Any:
         adapter = self.get_adapter(source)
         return await self._cached(
-            f"{adapter.source_name}:pub_course_yt",
+            f"{adapter.source_name}:pub_course_yt_v2",
             adapter.get_course_year_term,
             ttl=3600,
         )
 
     async def get_public_latest_year_term(self, source: str | None = None) -> tuple[str, str]:
         raw = await self.get_public_course_year_term(source=source)
-        if isinstance(raw, list) and raw:
-            first = raw[0] if isinstance(raw[0], dict) else {}
-            year = str(first.get("syear") or first.get("year") or first.get("YEAR") or "")
-            term = str(first.get("seme") or first.get("term") or first.get("TERM") or "1")
-            if year:
-                return year, term
-        if isinstance(raw, dict):
-            year = str(raw.get("syear") or raw.get("year") or raw.get("YEAR") or "")
-            term = str(raw.get("seme") or raw.get("term") or raw.get("TERM") or "1")
-            if year:
-                return year, term
+        parsed = self._extract_year_terms(raw)
+        if parsed:
+            return parsed[0]["year"], parsed[0]["term"]
         raise NPTUError("無法自動取得公開開課學期，請手動指定學年與學期。")
 
-    async def get_course_departments(self, year: str | None = None, source: str | None = None) -> list[dict[str, Any]]:
+    @staticmethod
+    def _extract_year_terms(raw: Any) -> list[dict[str, str]]:
+        """Recursively parse any getCourseYearTerm shape into [{'id','year','term','name'}]."""
+        import re
+
+        year_terms: list[dict[str, str]] = []
+        seen: set[str] = set()
+
+        def _add(sy: str, sm: str, lbl: str = "") -> None:
+            sy = sy.strip()
+            sm = sm.strip()
+            if not sy or not sm:
+                return
+            key = f"{sy}:{sm}"
+            if key in seen:
+                return
+            seen.add(key)
+            name = lbl.strip() or (f"{sy}學年暑期" if sm == "3" else f"{sy}學年第{sm}學期")
+            year_terms.append({"id": key, "year": sy, "term": sm, "name": name})
+
+        def _walk(obj: Any) -> None:
+            if isinstance(obj, list):
+                for item in obj:
+                    _walk(item)
+            elif isinstance(obj, dict):
+                # Pattern 1: {"yearList": ["115","114"], "termList": ["1","2"]}
+                years_arr: list[str] = []
+                terms_arr: list[str] = []
+                for k, v in obj.items():
+                    kl = k.lower()
+                    if isinstance(v, list) and "year" in kl and "term" not in kl:
+                        for el in v:
+                            if isinstance(el, (str, int)):
+                                years_arr.append(str(el).strip())
+                            elif isinstance(el, dict):
+                                for ek in ("year", "YEAR", "syear", "SYEAR", "code", "CODE", "id", "ID", "value"):
+                                    if el.get(ek) not in (None, ""):
+                                        years_arr.append(str(el[ek]).strip())
+                                        break
+                    elif isinstance(v, list) and any(t in kl for t in ("term", "seme", "sem")):
+                        for el in v:
+                            if isinstance(el, (str, int)):
+                                terms_arr.append(str(el).strip())
+                            elif isinstance(el, dict):
+                                for ek in ("term", "TERM", "seme", "SEME", "sem", "SEM", "code", "CODE", "id", "ID", "value"):
+                                    if el.get(ek) not in (None, ""):
+                                        terms_arr.append(str(el[ek]).strip())
+                                        break
+                if years_arr:
+                    use_terms = terms_arr or ["2", "1"]
+                    for y in years_arr:
+                        for t in use_terms:
+                            _add(y, t)
+                    return
+
+                # Pattern 2: single record dict with year + term keys (any casing)
+                sy = ""
+                sm = ""
+                lbl = ""
+                for k, v in obj.items():
+                    if not isinstance(v, (str, int)):
+                        continue
+                    kl = k.lower()
+                    sv = str(v).strip()
+                    if not sv:
+                        continue
+                    if kl in {"syear", "year", "acad_year", "yr"} and not sy:
+                        sy = sv
+                    elif kl in {"seme", "term", "sem", "semester"} and not sm:
+                        sm = sv
+                    elif kl in {"syse_txt", "name", "txt", "title", "label", "cname"} and not lbl:
+                        lbl = sv
+                if sy and sm:
+                    _add(sy, sm, lbl)
+                    return
+
+                # Pattern 3: combined string like "115-1" or "1151" in values
+                for v in obj.values():
+                    if isinstance(v, (list, dict)):
+                        _walk(v)
+                    elif isinstance(v, str):
+                        m = re.fullmatch(r"(\d{3})[-_/]?([123])", v.strip())
+                        if m:
+                            _add(m.group(1), m.group(2))
+
+        _walk(raw)
+        return year_terms
+
+    async def get_course_departments(self, year: str | None = None, source: str | None = None) -> Any:
         adapter = self.get_adapter(source)
         if not year:
-            year, _ = await self.get_public_latest_year_term(source=source)
-        raw = await self._cached(
-            f"{adapter.source_name}:pub_course_depts:{year}",
-            lambda: adapter.get_course_departments(str(year)),
-            ttl=3600,
-        )
-        if isinstance(raw, list):
-            return [d for d in raw if isinstance(d, dict)]
-        if isinstance(raw, dict):
-            for val in raw.values():
-                if isinstance(val, list):
-                    return [d for d in val if isinstance(d, dict)]
-        return []
+            try:
+                year, _ = await self.get_public_latest_year_term(source=source)
+            except Exception:
+                year = "115"
+        cache_key = f"{adapter.source_name}:pub_course_depts_v2:{year}"
+        hit = self.storage.cache_get(cache_key, 3600)
+        if hit:
+            return hit
+        raw = await adapter.get_course_departments(str(year))
+        if raw:
+            self.storage.cache_put(cache_key, raw)
+        return raw
 
     async def get_course_basic_data(self, source: str | None = None) -> Any:
         adapter = self.get_adapter(source)
         return await self._cached(
-            f"{adapter.source_name}:pub_course_basic",
+            f"{adapter.source_name}:pub_course_basic_v2",
             adapter.get_course_basic_data,
             ttl=3600,
         )
@@ -713,7 +792,6 @@ class NptuRequester:
             if isinstance(obj, list):
                 for entry in obj:
                     if isinstance(entry, dict):
-                        # If nested dict contains sub-lists (e.g. college -> deptList), recurse into them
                         sub_lists = [v for v in entry.values() if isinstance(v, list)]
                         if sub_lists:
                             for sl in sub_lists:
@@ -724,34 +802,39 @@ class NptuRequester:
                                 seen.add(did)
                                 out.append({"id": did, "name": dname})
             elif isinstance(obj, dict):
+                # Check if dict itself maps code -> name directly (e.g. {"34CM": "電腦科學系"})
+                if obj and all(isinstance(v, str) for v in obj.values()):
+                    for k, v in obj.items():
+                        did, dname = str(k).strip(), v.strip()
+                        if did and dname and did not in seen:
+                            seen.add(did)
+                            out.append({"id": did, "name": dname})
+                    return
                 for v in obj.values():
                     if isinstance(v, (list, dict)):
                         _collect_pairs(v, out, seen)
 
-        raw_yt, raw_depts, raw_basic = await asyncio.gather(
-            self.get_public_course_year_term(source=source),
-            self.get_course_departments(year=year, source=source),
+        # 1) Fetch year_terms first so we have a guaranteed valid year for getCourseDeptByYear
+        year_terms: list[dict[str, str]] = []
+        try:
+            raw_yt = await self.get_public_course_year_term(source=source)
+            year_terms = self._extract_year_terms(raw_yt)
+        except Exception as exc:
+            logger.warning("Failed to fetch public course year_term: %s", exc)
+
+        # Fallback if getCourseYearTerm returns unexpected/empty structure
+        if not year_terms:
+            for y in ("115", "114", "113"):
+                for t in ("2", "1"):
+                    year_terms.append({"id": f"{y}:{t}", "year": y, "term": t, "name": f"{y}學年第{t}學期"})
+
+        target_year = str(year or year_terms[0]["year"])
+
+        raw_depts, raw_basic = await asyncio.gather(
+            self.get_course_departments(year=target_year, source=source),
             self.get_course_basic_data(source=source),
             return_exceptions=True,
         )
-
-        # 1) Year-Term options
-        year_terms: list[dict[str, str]] = []
-        seen_yt: set[str] = set()
-        yt_items = raw_yt if isinstance(raw_yt, list) else ([raw_yt] if isinstance(raw_yt, dict) else [])
-        for entry in yt_items:
-            if not isinstance(entry, dict):
-                continue
-            sy = str(entry.get("syear") or entry.get("year") or entry.get("YEAR") or "").strip()
-            sm = str(entry.get("seme") or entry.get("term") or entry.get("TERM") or "").strip()
-            if not sy or not sm:
-                continue
-            key = f"{sy}:{sm}"
-            if key in seen_yt:
-                continue
-            seen_yt.add(key)
-            lbl = str(entry.get("syse_TXT") or entry.get("name") or (f"{sy}學年暑期" if sm == "3" else f"{sy}學年第{sm}學期"))
-            year_terms.append({"id": key, "year": sy, "term": sm, "name": lbl})
 
         # 2) Departments (deptID)
         departments: list[dict[str, str]] = []
@@ -769,7 +852,6 @@ class NptuRequester:
                     _collect_pairs(v, commons, seen_c)
                 elif not departments and isinstance(v, list) and any(tok in kl for tok in ("dept", "div")):
                     _collect_pairs(v, departments, seen_d)
-            # Fallback if key name in basic_data was unexpected (e.g. list of common types under another key)
             if not commons:
                 for k, v in raw_basic.items():
                     kl = k.lower()
@@ -780,6 +862,13 @@ class NptuRequester:
         elif isinstance(raw_basic, list):
             _collect_pairs(raw_basic, commons, seen_c)
 
+        logger.info(
+            "Loaded course filter options (year=%s): year_terms=%d, departments=%d, commons=%d",
+            target_year,
+            len(year_terms),
+            len(departments),
+            len(commons),
+        )
         return {"year_terms": year_terms, "departments": departments, "commons": commons}
 
     async def query_school_courses(
