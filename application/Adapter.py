@@ -194,7 +194,7 @@ class ApplicationAdapter(BaseNptuAdapter):
         payload = await self.client.request(
             "course_departments",
             path=f"/appws/school/getCourseDeptByYear/{safe_year}",
-            params={"year": str(year)},
+            params={},
         )
         return _extract_data_any(payload)
 

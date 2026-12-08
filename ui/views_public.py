@@ -71,10 +71,16 @@ class CourseSearchModal(discord.ui.Modal, title="📚 免登入全校課程進�
     week_lesson = discord.ui.TextInput(label="星期與節次（可留空）", placeholder="例如：3 或 3 01-04（週三第1~4節）", required=False)
     year_term = discord.ui.TextInput(label="學年-學期（留空自動抓最新）", placeholder="例如：115-1", required=False)
 
-    def __init__(self, requester: NptuRequester, on_back: BackCallback | None = None):
+    def __init__(
+        self,
+        requester: NptuRequester,
+        on_back: BackCallback | None = None,
+        filter_options: dict[str, list[dict[str, str]]] | None = None,
+    ):
         super().__init__()
         self.requester = requester
         self.on_back = on_back
+        self.filter_options = filter_options
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer()
@@ -85,6 +91,13 @@ class CourseSearchModal(discord.ui.Modal, title="📚 免登入全校課程進�
             parts = yt.split("-", 1)
             year, term = parts[0].strip(), parts[1].strip()
         try:
+            opts = self.filter_options
+            if opts is None:
+                try:
+                    opts = await self.requester.get_course_filter_options(year=year)
+                except Exception:
+                    opts = None
+
             dept_id = ""
             dept_raw = str(self.dept_query.value or "").strip()
             if dept_raw:
@@ -102,7 +115,16 @@ class CourseSearchModal(discord.ui.Modal, title="📚 免登入全校課程進�
                 lessonStartID=lesson_start,
                 lessonEndID=lesson_end,
             )
-            view = CourseQueryView(self.requester, res, page=0, on_back=self.on_back)
+            view = CourseQueryView(
+                self.requester,
+                res,
+                page=0,
+                on_back=self.on_back,
+                filter_options=opts,
+                selected_year=res.get("year"),
+                selected_term=res.get("term"),
+                selected_dept=dept_id,
+            )
             await interaction.edit_original_response(embed=build_public_courses_embed(res, page=0), view=view, attachments=[])
         except Exception as exc:
             await interaction.edit_original_response(
@@ -155,11 +177,15 @@ class CourseDetailView(discord.ui.View):
                 view=view,
             )
         else:
-            await interaction.response.send_modal(CourseSearchModal(self.requester, on_back=self.on_back))
+            await interaction.response.send_modal(
+                CourseSearchModal(self.requester, on_back=self.on_back, filter_options=self.filter_options)
+            )
 
     @discord.ui.button(label="🔍 重新搜尋", style=discord.ButtonStyle.secondary)
     async def btn_search(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        await interaction.response.send_modal(CourseSearchModal(self.requester, on_back=self.on_back))
+        await interaction.response.send_modal(
+            CourseSearchModal(self.requester, on_back=self.on_back, filter_options=self.filter_options)
+        )
 
     @discord.ui.button(label="🏠 返回主控台", style=discord.ButtonStyle.secondary)
     async def btn_home(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
@@ -170,10 +196,10 @@ class CourseDetailView(discord.ui.View):
 
 
 class CourseQueryView(discord.ui.View):
-    """Public course query panel: deptID & commonID & weekID dropdowns + course-detail Select + modal."""
+    """Public course query panel: pick Semester / Dept / Common via dropdowns, then click Submit."""
 
     PAGE_SIZE = 8
-    OPT_BATCH = 24
+    OPT_BATCH = 23
 
     def __init__(
         self,
@@ -184,19 +210,62 @@ class CourseQueryView(discord.ui.View):
         filter_options: dict[str, list[dict[str, str]]] | None = None,
         dept_batch: int = 0,
         common_batch: int = 0,
+        selected_year: str | None = None,
+        selected_term: str | None = None,
+        selected_dept: str = "",
+        selected_common: str = "",
     ):
         super().__init__(timeout=300)
         self.requester = requester
         self.result = result
         self.on_back = on_back
         self.page = page
-        self.filter_options = filter_options or {"departments": [], "commons": []}
+        self.filter_options = filter_options or {"year_terms": [], "departments": [], "commons": []}
         self.dept_batch = dept_batch
         self.common_batch = common_batch
+
+        cur_filters = (self.result or {}).get("filters") or {}
+        year_terms = self.filter_options.get("year_terms") or []
+        default_y = year_terms[0]["year"] if year_terms else ""
+        default_t = year_terms[0]["term"] if year_terms else ""
+
+        self.selected_year = str(selected_year or (self.result or {}).get("year") or default_y or "")
+        self.selected_term = str(selected_term or (self.result or {}).get("term") or default_t or "")
+        self.selected_dept = str(selected_dept if selected_dept != "" else cur_filters.get("deptID") or "")
+        self.selected_common = str(selected_common if selected_common != "" else cur_filters.get("commonID") or "")
+
         self._browse_all = supports(requester, "course_browse_all")
         if not self._browse_all:
-            self.remove_item(self.btn_all_courses)
+            self.remove_item(self.btn_submit_query)
         self._build_selects()
+
+    def _selection_summary_embed(self) -> discord.Embed:
+        yt_label = f"{self.selected_year} 學年第 {self.selected_term} 學期" if self.selected_year else "最新學期（自動）"
+        dept_map = {d["id"]: d["name"] for d in (self.filter_options.get("departments") or [])}
+        comm_map = {c["id"]: c["name"] for c in (self.filter_options.get("commons") or [])}
+        dept_label = dept_map.get(self.selected_dept, self.selected_dept) if self.selected_dept else "不限系所"
+        comm_label = comm_map.get(self.selected_common, self.selected_common) if self.selected_common else "不限共選"
+
+        if self.result is not None:
+            embed = build_public_courses_embed(self.result, page=self.page)
+            embed.description = (
+                f"**目前篩選條件**：學期 `{yt_label}` ｜ 系所 `{dept_label}` ｜ 共選 `{comm_label}`\n"
+                "切換下方選單後，請按 **✅ 送出查詢** 重新查詢；或用第一排選單查看課程大綱。"
+            )
+            return embed
+
+        return discord.Embed(
+            title="📚 屏大全校課程查詢（免登入）",
+            description=(
+                f"**目前選擇條件**：\n"
+                f"• **學期**：`{yt_label}`\n"
+                f"• **系所**：`{dept_label}`\n"
+                f"• **共選／通識**：`{comm_label}`\n\n"
+                "請先在下方下拉選單選擇欲查詢的 **學期／系所／共選**，再點擊 **✅ 送出查詢** 按鈕送出請求；"
+                "或點擊 **🔍 關鍵字搜尋** 依課名、教師、星期節次篩選。"
+            ),
+            color=0x1ABC9C,
+        )
 
     def _build_selects(self) -> None:
         # Row 0: Course detail selector when results are loaded
@@ -231,91 +300,88 @@ class CourseQueryView(discord.ui.View):
         if not self._browse_all:
             return
 
-        cur_filters = (self.result or {}).get("filters") or {}
+        # Row 1: Semester (year_term) dropdown
+        year_terms = self.filter_options.get("year_terms") or []
+        if year_terms:
+            yt_opts = [
+                discord.SelectOption(
+                    label=yt["name"][:100],
+                    value=yt["id"],
+                    default=(yt["year"] == self.selected_year and yt["term"] == self.selected_term),
+                )
+                for yt in year_terms[:25]
+            ]
+            yt_sel = discord.ui.Select(placeholder="📅 選擇查詢學期...", options=yt_opts, row=1)
+            yt_sel.callback = self._on_pick_year_term
+            self.add_item(yt_sel)
 
-        # Row 1: Department (deptID) dropdown with pagination batching for >24 departments
+        # Row 2: Department (deptID) dropdown with "不限系所" + batch switching
         depts = self.filter_options.get("departments") or []
         if depts:
             total_batches = max(1, (len(depts) + self.OPT_BATCH - 1) // self.OPT_BATCH)
             batch_idx = self.dept_batch % total_batches
             slice_depts = depts[batch_idx * self.OPT_BATCH : (batch_idx + 1) * self.OPT_BATCH]
-            cur_dept = str(cur_filters.get("deptID") or "")
             dept_opts = [
-                discord.SelectOption(
-                    label=f"{d['name']}"[:100],
-                    description=f"系所代碼：{d['id']}"[:100],
-                    value=d["id"],
-                    default=(d["id"] == cur_dept),
-                )
-                for d in slice_depts
+                discord.SelectOption(label="🏫 不限系所", value="__NONE__", default=(not self.selected_dept))
             ]
+            for d in slice_depts:
+                dept_opts.append(
+                    discord.SelectOption(
+                        label=f"{d['name']}"[:100],
+                        description=f"系所代碼：{d['id']}"[:100],
+                        value=d["id"],
+                        default=(d["id"] == self.selected_dept),
+                    )
+                )
             if total_batches > 1:
                 next_idx = (batch_idx + 1) % total_batches
                 dept_opts.append(
                     discord.SelectOption(
-                        label=f"➡️ 切換其他系所清單（目前第 {batch_idx + 1}/{total_batches} 批）",
+                        label=f"➡️ 切換其他系所（目前第 {batch_idx + 1}/{total_batches} 批）",
                         value=f"__NEXT_BATCH__:{next_idx}",
                     )
                 )
             dept_sel = discord.ui.Select(
-                placeholder=f"🏫 選擇系所查詢整系開課（第 {batch_idx + 1}/{total_batches} 批）...",
-                options=dept_opts,
-                row=1,
+                placeholder=f"🏫 選擇系所（第 {batch_idx + 1}/{total_batches} 批）...",
+                options=dept_opts[:25],
+                row=2,
             )
-            dept_sel.callback = self._on_select_dept
+            dept_sel.callback = self._on_pick_dept
             self.add_item(dept_sel)
 
-        # Row 2: Common / General Education (commonID) dropdown
+        # Row 3: Common / General Education (commonID) dropdown
         commons = self.filter_options.get("commons") or []
         if commons:
             total_cb = max(1, (len(commons) + self.OPT_BATCH - 1) // self.OPT_BATCH)
             cb_idx = self.common_batch % total_cb
             slice_commons = commons[cb_idx * self.OPT_BATCH : (cb_idx + 1) * self.OPT_BATCH]
-            cur_common = str(cur_filters.get("commonID") or "")
             common_opts = [
-                discord.SelectOption(
-                    label=f"{c['name']}"[:100],
-                    description=f"共選代碼：{c['id']}"[:100],
-                    value=c["id"],
-                    default=(c["id"] == cur_common),
-                )
-                for c in slice_commons
+                discord.SelectOption(label="🌐 不限共選／通識", value="__NONE__", default=(not self.selected_common))
             ]
+            for c in slice_commons:
+                common_opts.append(
+                    discord.SelectOption(
+                        label=f"{c['name']}"[:100],
+                        description=f"共選代碼：{c['id']}"[:100],
+                        value=c["id"],
+                        default=(c["id"] == self.selected_common),
+                    )
+                )
             if total_cb > 1:
                 next_cb = (cb_idx + 1) % total_cb
                 common_opts.append(
                     discord.SelectOption(
-                        label=f"➡️ 切換其他共選清單（第 {cb_idx + 1}/{total_cb} 批）",
+                        label=f"➡️ 切換其他共選（第 {cb_idx + 1}/{total_cb} 批）",
                         value=f"__NEXT_BATCH__:{next_cb}",
                     )
                 )
             common_sel = discord.ui.Select(
-                placeholder="🌐 選擇共選／通識課程查詢...",
-                options=common_opts,
-                row=2,
+                placeholder="🌐 選擇共選／通識課程...",
+                options=common_opts[:25],
+                row=3,
             )
-            common_sel.callback = self._on_select_common
+            common_sel.callback = self._on_pick_common
             self.add_item(common_sel)
-
-        # Row 3: Quick week / all-courses filter dropdown
-        cur_week = str(cur_filters.get("weekID") or "")
-        week_opts = [
-            discord.SelectOption(label="📋 全部開課（不限星期）", value="ALL", default=(bool(self.result) and not cur_week)),
-            discord.SelectOption(label="星期一開課", value="1", default=(cur_week == "1")),
-            discord.SelectOption(label="星期二開課", value="2", default=(cur_week == "2")),
-            discord.SelectOption(label="星期三開課", value="3", default=(cur_week == "3")),
-            discord.SelectOption(label="星期四開課", value="4", default=(cur_week == "4")),
-            discord.SelectOption(label="星期五開課", value="5", default=(cur_week == "5")),
-            discord.SelectOption(label="星期六開課", value="6", default=(cur_week == "6")),
-            discord.SelectOption(label="星期日開課", value="7", default=(cur_week == "7")),
-        ]
-        week_sel = discord.ui.Select(
-            placeholder="🗓️ 快速依星期瀏覽全校課表...",
-            options=week_opts,
-            row=3,
-        )
-        week_sel.callback = self._on_quick_week
-        self.add_item(week_sel)
 
     def _clone(
         self,
@@ -323,15 +389,24 @@ class CourseQueryView(discord.ui.View):
         page: int = 0,
         dept_batch: int | None = None,
         common_batch: int | None = None,
+        selected_year: str | None = None,
+        selected_term: str | None = None,
+        selected_dept: str | None = None,
+        selected_common: str | None = None,
+        filter_options: dict[str, list[dict[str, str]]] | None = None,
     ) -> "CourseQueryView":
         return CourseQueryView(
             self.requester,
             result if result is not None else self.result,
             page=page,
             on_back=self.on_back,
-            filter_options=self.filter_options,
+            filter_options=filter_options if filter_options is not None else self.filter_options,
             dept_batch=self.dept_batch if dept_batch is None else dept_batch,
             common_batch=self.common_batch if common_batch is None else common_batch,
+            selected_year=self.selected_year if selected_year is None else selected_year,
+            selected_term=self.selected_term if selected_term is None else selected_term,
+            selected_dept=self.selected_dept if selected_dept is None else selected_dept,
+            selected_common=self.selected_common if selected_common is None else selected_common,
         )
 
     async def _on_select_course(self, interaction: discord.Interaction) -> None:
@@ -355,88 +430,78 @@ class CourseQueryView(discord.ui.View):
                 view=self,
             )
 
-    async def _on_select_dept(self, interaction: discord.Interaction) -> None:
+    async def _on_pick_year_term(self, interaction: discord.Interaction) -> None:
+        val = interaction.data["values"][0]
+        new_y, new_t = val.split(":", 1)
+        await interaction.response.defer()
+        new_opts = self.filter_options
+        if new_y != self.selected_year:
+            try:
+                new_opts = await self.requester.get_course_filter_options(year=new_y)
+            except Exception:
+                pass
+        new_view = self._clone(
+            page=self.page,
+            selected_year=new_y,
+            selected_term=new_t,
+            dept_batch=0,
+            filter_options=new_opts,
+        )
+        await interaction.edit_original_response(embed=new_view._selection_summary_embed(), view=new_view)
+
+    async def _on_pick_dept(self, interaction: discord.Interaction) -> None:
         val = interaction.data["values"][0]
         if val.startswith("__NEXT_BATCH__:"):
             next_batch = int(val.split(":", 1)[1])
             new_view = self._clone(page=self.page, dept_batch=next_batch)
-            await interaction.response.edit_message(view=new_view)
+            await interaction.response.edit_message(embed=new_view._selection_summary_embed(), view=new_view)
             return
-        await interaction.response.defer()
-        try:
-            res = await self.requester.query_school_courses(deptID=val)
-            new_view = self._clone(result=res, page=0)
-            await interaction.edit_original_response(
-                embed=build_public_courses_embed(res, page=0),
-                view=new_view,
-                attachments=[],
-            )
-        except Exception as exc:
-            await interaction.edit_original_response(
-                embed=discord.Embed(title="❌ 查詢系所課程失敗", description=str(exc), color=0xE74C3C),
-                view=self,
-            )
+        dept_val = "" if val == "__NONE__" else val
+        new_view = self._clone(page=self.page, selected_dept=dept_val)
+        await interaction.response.edit_message(embed=new_view._selection_summary_embed(), view=new_view)
 
-    async def _on_select_common(self, interaction: discord.Interaction) -> None:
+    async def _on_pick_common(self, interaction: discord.Interaction) -> None:
         val = interaction.data["values"][0]
         if val.startswith("__NEXT_BATCH__:"):
             next_cb = int(val.split(":", 1)[1])
             new_view = self._clone(page=self.page, common_batch=next_cb)
-            await interaction.response.edit_message(view=new_view)
+            await interaction.response.edit_message(embed=new_view._selection_summary_embed(), view=new_view)
             return
+        comm_val = "" if val == "__NONE__" else val
+        new_view = self._clone(page=self.page, selected_common=comm_val)
+        await interaction.response.edit_message(embed=new_view._selection_summary_embed(), view=new_view)
+
+    @discord.ui.button(label="✅ 送出查詢", style=discord.ButtonStyle.success, row=4)
+    async def btn_submit_query(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         await interaction.response.defer()
         try:
-            res = await self.requester.query_school_courses(commonID=val)
+            filters: dict[str, str] = {}
+            if self.selected_dept:
+                filters["deptID"] = self.selected_dept
+            if self.selected_common:
+                filters["commonID"] = self.selected_common
+            res = await self.requester.query_school_courses(
+                year=self.selected_year or None,
+                term=self.selected_term or None,
+                **filters,
+            )
             new_view = self._clone(result=res, page=0)
             await interaction.edit_original_response(
-                embed=build_public_courses_embed(res, page=0),
+                embed=new_view._selection_summary_embed(),
                 view=new_view,
                 attachments=[],
             )
         except Exception as exc:
             await interaction.edit_original_response(
-                embed=discord.Embed(title="❌ 查詢共選課程失敗", description=str(exc), color=0xE74C3C),
+                embed=discord.Embed(title="❌ 查詢課程失敗", description=str(exc), color=0xE74C3C),
                 view=self,
             )
 
-    async def _on_quick_week(self, interaction: discord.Interaction) -> None:
-        val = interaction.data["values"][0]
-        await interaction.response.defer()
-        try:
-            filters = {} if val == "ALL" else {"weekID": val}
-            res = await self.requester.query_school_courses(**filters)
-            new_view = self._clone(result=res, page=0)
-            await interaction.edit_original_response(
-                embed=build_public_courses_embed(res, page=0),
-                view=new_view,
-                attachments=[],
-            )
-        except Exception as exc:
-            await interaction.edit_original_response(
-                embed=discord.Embed(title="❌ 查詢全校課表失敗", description=str(exc), color=0xE74C3C),
-                view=self,
-            )
-
-    @discord.ui.button(label="📋 查詢全校課表", style=discord.ButtonStyle.success, row=4)
-    async def btn_all_courses(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        await interaction.response.defer()
-        try:
-            res = await self.requester.query_school_courses()
-            new_view = self._clone(result=res, page=0)
-            await interaction.edit_original_response(
-                embed=build_public_courses_embed(res, page=0),
-                view=new_view,
-                attachments=[],
-            )
-        except Exception as exc:
-            await interaction.edit_original_response(
-                embed=discord.Embed(title="❌ 查詢全校課表失敗", description=str(exc), color=0xE74C3C),
-                view=self,
-            )
-
-    @discord.ui.button(label="🔍 進階條件搜尋", style=discord.ButtonStyle.primary, row=4)
+    @discord.ui.button(label="🔍 關鍵字搜尋", style=discord.ButtonStyle.primary, row=4)
     async def btn_search(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        await interaction.response.send_modal(CourseSearchModal(self.requester, on_back=self.on_back))
+        await interaction.response.send_modal(
+            CourseSearchModal(self.requester, on_back=self.on_back, filter_options=self.filter_options)
+        )
 
     @discord.ui.button(label="◀ 上頁", style=discord.ButtonStyle.secondary, row=4)
     async def btn_prev(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
@@ -444,7 +509,7 @@ class CourseQueryView(discord.ui.View):
             new_page = self.page - 1
             new_view = self._clone(page=new_page)
             await interaction.response.edit_message(
-                embed=build_public_courses_embed(self.result, page=new_page),
+                embed=new_view._selection_summary_embed(),
                 view=new_view,
             )
         else:
@@ -458,7 +523,7 @@ class CourseQueryView(discord.ui.View):
                 new_page = self.page + 1
                 new_view = self._clone(page=new_page)
                 await interaction.response.edit_message(
-                    embed=build_public_courses_embed(self.result, page=new_page),
+                    embed=new_view._selection_summary_embed(),
                     view=new_view,
                 )
                 return

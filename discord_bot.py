@@ -359,17 +359,10 @@ class NptuBot(discord.Client):
                 filter_options = None
 
             if not any([subject_name.strip(), teacher_name.strip(), week_id.strip(), open_id.strip(), year, term]):
-                embed = discord.Embed(
-                    title="📚 屏大全校課程查詢（免登入）",
-                    description=(
-                        "可透過下方下拉選單直接查詢 **系所整系開課**、**共選／通識課程**、**指定星期開課**，"
-                        "或點擊 **🔍 進階條件搜尋** 輸入關鍵字；查詢結果可直接選取課程查看完整大綱。"
-                    ),
-                    color=0x1ABC9C,
-                )
+                view = CourseQueryView(self.requester, on_back=panel.return_to_main, filter_options=filter_options)
                 await interaction.followup.send(
-                    embed=embed,
-                    view=CourseQueryView(self.requester, on_back=panel.return_to_main, filter_options=filter_options),
+                    embed=view._selection_summary_embed(),
+                    view=view,
                 )
                 return
 
