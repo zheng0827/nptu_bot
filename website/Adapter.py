@@ -109,7 +109,7 @@ class WebsiteAdapter(BaseNptuAdapter):
     # 網站本身做不到、UI 需隱藏的功能（ui/features.py 讀取；application 來源沒有此屬性即全部支援）
     unsupported_features: frozenset[str] = frozenset(
         {
-            "course_browse_all",  # 不輸入課名／教師就瀏覽全校課表（含星期快速篩選）
+            "course_browse_all",  # 不輸入課名／教師就瀏覽全校課表（學期／系所／共選下拉選單）
             "classroom",  # 教室使用與校園地點查詢
             "library_open_time",  # 圖書館開館時間
         }
