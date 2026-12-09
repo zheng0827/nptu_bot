@@ -1,6 +1,6 @@
-# `nptu_bot` 專案架構與協作開發指南（含 AI 協作規範）
+# `nptu_bot` 專案架構與開發指南
 
-> 本文件說明 `nptu_bot` 的整體架構、每個檔案的職責、已固定的資料結構規格（Data Contract），以及協作組員（負責 `website/` 來源）與 AI 助理在開發時**「哪裡可以改、哪裡不能改」**的明確邊界。
+> 本文件說明 `nptu_bot` 的整體架構、每個檔案的職責，以及兩個資料來源共同遵守的資料結構規格（Data Contract）。
 
 ---
 
@@ -22,20 +22,16 @@ flowchart TD
     Req --> Core["core/ (storage / gpa / schedule & chart renderers)"]
 
     Base -. 實作 (已完成) .-> App["application/Adapter.py (APK來源)"]
-    Base -. 實作 (組員負責) .-> Web["website/Adapter.py (RWD網站來源)"]
+    Base -. 實作 (已完成) .-> Web["website/Adapter.py (RWD網站來源)"]
 ```
 
 ---
 
-## 2. 🚨 協作修改紅綠燈守則（給組員與 AI 助理）
+## 2. 資料來源的實作原則
 
-如果你是負責開發 **`website/`（行動屏大 RWD 網站來源）** 的組員，或你正在讓 AI（GPT / Claude / Cursor / Copilot 等）幫你寫程式，**請務必先將本守則提供給 AI**：
-
-| 燈號 | 路徑 | 權限說明 |
-| :---: | :--- | :--- |
-| 🟢 **可自由修改與新增** | `website/` 底下所有檔案（例如 `website/Adapter.py`、新增 `website/client.py`、`website/parser.py`、`website/constants.py`） | **你的主要開發區。** 只要 `website/Adapter.py` 完整實作 `BaseNptuAdapter` 並遵守第 4 節的回傳欄位規格，內部要怎麼爬蟲、管 Cookie/Session、解析 HTML 或 JSON 皆可自由設計。 |
-| 🟡 **需先溝通再改** | `requirements.txt`、`.env.example`、`NptuRequester.py` | • 若 `website/` 需要新套件（如 `beautifulsoup4`、`lxml`），請補到 `requirements.txt` 並通知。<br>• 若需要額外環境變數，請加到 `.env.example`（**嚴禁提交 `.env`**）。<br>• `NptuRequester.py` 已經支援路由到 `"website"`，原則上不需修改。 |
-| 🔴 **禁止修改（已鎖定）** | `application/`、`core/`、`ui/`、`discord_bot.py`、`main.py` | **資料結構與前後端介面皆已固定並通過實機驗證。** 請勿為了配合網站原始格式而修改 `ui/formatters.py` 或 `NptuRequester.py`；正確做法是在 `website/Adapter.py` 內將網站資料**轉換成第 4 節規定的標準欄位名稱**。 |
+* 每個資料來源在自己的資料夾內實作 `BaseNptuAdapter`，並把原始資料**轉換成第 4 節規定的標準欄位名稱**；不要為了配合某個來源的原始格式而修改 `ui/formatters.py` 或 `NptuRequester.py`。
+* 來源本身做不到的功能，在 Adapter 的 `unsupported_features` 宣告，UI 會透過 `ui/features.py` 自動隱藏對應的按鈕與指令。
+* 需要新套件時補到 `requirements.txt`；需要額外環境變數時加到 `.env.example`（**嚴禁提交 `.env`**）。
 
 ---
 
@@ -44,14 +40,14 @@ flowchart TD
 ### 根目錄
 | 檔案 | 職責說明 | 注意事項 |
 | :--- | :--- | :--- |
-| `main.py` | 程式進入點：載入 `.env`、設定 logging、初始化 `NptuRequester` 與啟動 `NptuBot`。 | 🔴 鎖定。 |
-| `discord_bot.py` | 註冊所有 Discord Slash Commands（`/panel`, `/schedule`, `/score`, `/attendance`, `/leave`, `/reward`, `/alert`, `/course`, `/library`, `/classroom`, `/notify`, `/auth`）與背景 DM 推播排程 (`tasks.loop`)。 | 🔴 鎖定。個人功能限 `DISCORD_OWNER_ID`，公開功能所有人皆可使用。 |
-| `NptuRequester.py` | 統一門面：管理 `application` 與 `website` 兩個 Adapter、SQLite 快取、跨學期（學期／學年／在學期間）彙整、GPA 趨勢計算與成績／請假異動 Diff 引擎。 | 🟡 原則鎖定。所有 Bot 請求必經此檔。 |
-| `requirements.txt` | 本機 Conda 環境所需的 pip 套件清單。 | 🟡 新增爬蟲依賴時可補充。 |
-| `.env.example` | 環境變數範本。 | 🟡 切勿把真實帳密、Token 或金鑰寫進來。 |
+| `main.py` | 程式進入點：載入 `.env`、設定 logging、初始化 `NptuRequester` 與啟動 `NptuBot`。 | — |
+| `discord_bot.py` | 註冊所有 Discord Slash Commands（`/panel`, `/schedule`, `/score`, `/attendance`, `/leave`, `/reward`, `/alert`, `/course`, `/library`, `/classroom`, `/notify`, `/auth`）與背景 DM 推播排程 (`tasks.loop`)。 | 個人功能限 `DISCORD_OWNER_ID`，公開功能所有人皆可使用。 |
+| `NptuRequester.py` | 統一門面：管理 `application` 與 `website` 兩個 Adapter、SQLite 快取、跨學期（學期／學年／在學期間）彙整、GPA 趨勢計算與成績／請假異動 Diff 引擎。 | 所有 Bot 請求必經此檔。 |
+| `requirements.txt` | 本機 Conda 環境所需的 pip 套件清單。 | 新增依賴時補充。 |
+| `.env.example` | 環境變數範本。 | 切勿把真實帳密、Token 或金鑰寫進來。 |
 | `.gitignore` | 排除 `.env`、`data/`、`temp_data/`、Python 快取。 | 確保 `temp_data/` 與 `data/` 永不上傳 GitHub。 |
 
-### `core/`（共用核心 — 🔴 鎖定）
+### `core/`（共用核心）
 | 檔案 | 職責說明 | 注意事項 |
 | :--- | :--- | :--- |
 | `core/base_adapter.py` | 定義 `BaseNptuAdapter` 抽象基類、`NPTUError`/`NPTUAuthError` 例外，以及 `TempDataDumper`（自動將每次抓回的原始資料脫敏後存成 JSON 到 `temp_data/`）。 | **`website/Adapter.py` 必須繼承 `BaseNptuAdapter`。** |
@@ -60,7 +56,7 @@ flowchart TD
 | `core/schedule_renderer.py` | Pillow 深色高畫質課表 PNG 繪圖器（自動 5/7 天、連堂合併、必選修雙色、自動偵測系統中文字體）。 | 依賴課表物件中的 `week_ID`、`lesson_ID`、`plan_OPEN_ID`、`subj_CNAME`、`room_CNAME`、`must_TXT`。 |
 | `core/score_chart_renderer.py` | Pillow 深色高畫質「歷年學期成績平均趨勢折線圖」繪圖器。 | 由 `NptuRequester.get_score_trend()` 呼叫。 |
 
-### `application/`（來源一：行動屏大 APK — 🔴 鎖定）
+### `application/`（來源一：行動屏大 APK）
 | 檔案 | 職責說明 | 注意事項 |
 | :--- | :--- | :--- |
 | `application/constants.py` | APK 端點清冊 (`API_CATALOG`)、節次對照 (`TIME_SLOTS`, `LESSON_MAP`)、選課階段 (`PHASE_MAP`)、請假假別與節次代碼對照 (`LEAVE_TYPE_MAP`, `LEAVE_LESSON_NAME_TO_ID`)。 | 已依實機回傳驗證完成。 |
@@ -68,17 +64,21 @@ flowchart TD
 | `application/client.py` | `httpx.AsyncClient` 非同步請求層，實作 OAuth 自動登入、903 刷新、902 重登、公私端點分流，以及寫入 `temp_data/`。 | 已修正明文 POST 傳參與 `profile` 持久化。 |
 | `application/Adapter.py` | 實作 `BaseNptuAdapter`，已處理 `errorCode=310`（查無資料轉為 `[]`/`None`）與 `student_leave_list` 的 `data["leaveList"]` 解包。 | 可作為 `website/Adapter.py` 的最佳範本參考。 |
 
-### `website/`（來源二：行動屏大 RWD — 🟢 組員開發區）
+### `website/`（來源二：行動屏大 RWD 網站）
 | 檔案 | 職責說明 | 注意事項 |
 | :--- | :--- | :--- |
-| `website/Adapter.py` | `WebsiteAdapter` 實作（並保留別名 `Adapter = WebsiteAdapter`）。目前已建好所有方法骨架，未實作前拋出 `NotImplementedError`。 | **請在此完成實作**，可依需要於 `website/` 內拆分 `client.py`、`parser.py` 等輔助模組。 |
+| `website/Adapter.py` | `WebsiteAdapter` 實作（並保留別名 `Adapter = WebsiteAdapter`），負責跨端點補齊欄位，並以 `unsupported_features` 宣告網站做不到的功能。 | 網站限制與欄位補法見 `website/README.MD`。 |
+| `website/client.py` | `httpx.AsyncClient` 非同步請求層：Cookie Session 登入、Session 失效自動重新登入、公開查詢使用不帶登入 Cookie 的連線，以及寫入 `temp_data/`。 | — |
+| `website/parser.py` | 將網站原始回應轉換為第 4 節的標準欄位（純資料轉換，不發請求）。 | — |
+| `website/constants.py` | 網址、節次代碼對照、課程資訊欄位對照。 | — |
 
-### `ui/`（Discord 互動介面 — 🔴 鎖定）
+### `ui/`（Discord 互動介面）
 | 檔案 | 職責說明 | 注意事項 |
 | :--- | :--- | :--- |
 | `ui/panel.py` | `/panel` 主控台按鈕面板（第一排個人校務限 Owner、第二排公開查詢所有人可用）。 | — |
 | `ui/views_personal.py` | 課表、成績（含學期／學年下拉選單與折線圖按鈕）、缺曠、請假（含 Modal 與二次確認按鈕）、獎懲／預警互動 View。 | — |
 | `ui/views_public.py` | 課程查詢（含每堂課專屬快速詳情按鈕與每週進度切換）、圖書查詢、教室查詢互動 View。 | — |
+| `ui/features.py` | `supports()`：依目前資料來源 Adapter 的 `unsupported_features` 判斷功能是否顯示。 | — |
 | `ui/formatters.py` | 所有 Embed 排版函式。 | **所有欄位名稱以此檔讀取的 Key 為最終標準（見第 4 節）。** |
 
 ---

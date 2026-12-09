@@ -4,12 +4,10 @@
 
 ## 開發前必讀
 請先閱讀專案根目錄的 **[`ARCHITECTURE.md`](../ARCHITECTURE.md)**，裡面完整說明了：
-1. **紅綠燈修改守則**：本資料夾 (`website/`) 可自由新增／修改檔案；`application/`、`core/`、`ui/`、`discord_bot.py`、`main.py` 皆已鎖定請勿更動。
-2. **固定資料結構規格（Data Contract）**：`website/Adapter.py` 必須繼承 `core/base_adapter.py` 的 `BaseNptuAdapter`，並將抓回的資料轉換為文件第 4 節規定的標準欄位名稱。
-3. **非同步與快取規範**：請使用 `httpx.AsyncClient`（全 `async def`），並透過 `self.dumper.dump("website", ...)` 保存原始抓包至 `temp_data/`。
+1. **固定資料結構規格（Data Contract）**：`website/Adapter.py` 必須繼承 `core/base_adapter.py` 的 `BaseNptuAdapter`，並將抓回的資料轉換為文件第 4 節規定的標準欄位名稱。
+2. **非同步與快取規範**：請使用 `httpx.AsyncClient`（全 `async def`），並透過 `self.dumper.dump("website", ...)` 保存原始抓包至 `temp_data/`。
 
-> [!NOTE]
-> 經組員同意，為了在 website 來源隱藏做不到的功能，`ui/` 與 `discord_bot.py` 有小幅修改：新增 `ui/features.py`，並在 `ui/views_public.py`、`ui/panel.py`、`discord_bot.py` 依來源隱藏按鈕與指令（詳見下方「網站做不到的功能」）。application 來源的行為不變。
+網站做不到的功能由 `ui/features.py` 依資料來源隱藏，詳見下方「網站做不到的功能」；application 來源的行為不受影響。
 
 ## 檔案結構
 ```text
@@ -102,15 +100,14 @@ application 的 Adapter 直接回傳 APP API 原始資料，`ARCHITECTURE.md` �
 
 ---
 
-## 請假功能（申請、撤銷尚未實測）
+## 請假功能（申請、撤銷已完成實測）
 
-> [!CAUTION]
-> `submit_leave` 與 `delete_leave` 的格式是依網站前端程式碼實作，**尚未用真實假單測試**（避免送出不必要的假單）。第一次實際使用後，請到學校網站確認日期與節次正確，並把結果補記在這裡。
+`submit_leave` 與 `delete_leave` 的格式依網站前端程式碼實作，申請與撤銷皆已用真實假單完成實測。
 
 * **申請**：`multipart/form-data`，兩個欄位：
   * `image`：附件圖片；沒有附件時與網站前端一樣送出字串 `"null"`。
   * `jsonData`：`{"leavedate": ..., "leaveLessons": [1, 2], "leaveType": "B", "leaveReason": "..."}`
-  * `leavedate` 是**唯一無法事先確認**的地方：網站前端送出的是日期選擇器值經 `JSON.stringify` 的結果，也就是台灣時間當天 00:00 換算成 UTC，例如 12/5 送出 `"2026-12-04T16:00:00.000Z"`。
+  * `leavedate` 與網站前端相同，送出日期選擇器值經 `JSON.stringify` 的結果，也就是台灣時間當天 00:00 換算成 UTC，例如 12/5 送出 `"2026-12-04T16:00:00.000Z"`。
   * 節次使用網站代碼（與 `application/constants.py` 的 `LEAVE_LESSON_NAME_TO_ID` 相同）；事由上限 60 字。日期、節次、事由格式錯誤會在本機擋下，不會送出。
   * 網站可申請的假別是 `B` 事假、`C` 病假、`I` 產假、`J` 生理假、`L` 疫苗假；公假 `F` 無法線上申請。
 * **撤銷**：比照網站前端，先查 `getRevokable` 找出 `EXCUSE_ID`、`EXCUSE_DT`（西元 8 碼）、`LESSON_CNAME` 完全相符的假單，再用該筆原始值呼叫 `revoke`。找不到相符假單時回傳 `errorCode "323"` 且**不送出任何撤銷請求**，因此不會誤刪其他假單。
@@ -152,4 +149,4 @@ asyncio.run(main())
 
 追加驗證（2026-12-10，配合新版課程查詢介面，腳本測試）：課程篩選選項（學期、系所、共選／通識）、關鍵字加系所篩選、關鍵字加共選篩選、只選系所時在本機擋下、搜尋視窗的系所名稱／代碼解析、website 來源不顯示下拉選單與送出按鈕，以及斜線指令維持 11 個。同日在 Discord 實機確認：website 來源的課程查詢與翻頁只顯示關鍵字搜尋說明，沒有下拉選單與「送出查詢」。
 
-Discord 實機測試（2026-12-04，`NPTU_DEFAULT_SOURCE=website`）：`/panel` 面板與各項功能皆正常。尚未實測的只有**實際送出請假申請**與**撤回假單**（見上方請假功能）。
+Discord 實機測試（2026-12-04，`NPTU_DEFAULT_SOURCE=website`）：`/panel` 面板與各項功能皆正常。請假申請與撤回假單之後也已用真實假單完成實測（見上方請假功能）。
