@@ -246,6 +246,20 @@ class CourseQueryView(discord.ui.View):
         dept_label = dept_map.get(self.selected_dept, self.selected_dept) if self.selected_dept else "不限系所"
         comm_label = comm_map.get(self.selected_common, self.selected_common) if self.selected_common else "不限共選"
 
+        # 資料來源不支援下拉選單瀏覽時（website），不顯示選單與「送出查詢」的操作說明
+        if not self._browse_all:
+            if self.result is not None:
+                return build_public_courses_embed(self.result, page=self.page)
+            return discord.Embed(
+                title="📚 屏大全校課程查詢（免登入）",
+                description=(
+                    "可透過下方操作查詢課程：\n"
+                    "• **🔍 關鍵字搜尋**：輸入課名或教師（必填其一），可再加上系所、星期與節次、學期篩選\n"
+                    "查詢到課表後，可直接用選單挑選課程查看完整資訊與每週進度。"
+                ),
+                color=0x1ABC9C,
+            )
+
         if self.result is not None:
             embed = build_public_courses_embed(self.result, page=self.page)
             embed.description = (

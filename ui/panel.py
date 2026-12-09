@@ -181,19 +181,9 @@ class MainPanelView(discord.ui.View):
                 filter_options = await self.requester.get_course_filter_options()
             except Exception:
                 filter_options = None
-            view = CourseQueryView(self.requester, on_back=self.return_to_main, filter_options=filter_options)
-            embed = view._selection_summary_embed()
-        else:
-            embed = discord.Embed(
-                title="📚 屏大全校課程查詢（免登入）",
-                description=(
-                    "可透過下方操作查詢課程：\n"
-                    "• **🔍 關鍵字搜尋**：輸入課名或教師（必填其一），可再加上系所、星期與節次、學期篩選\n"
-                    "查詢到課表後，可直接用選單挑選課程查看完整資訊與每週進度。"
-                ),
-                color=0x1ABC9C,
-            )
-            view = CourseQueryView(self.requester, on_back=self.return_to_main, filter_options=filter_options)
+        # 不支援下拉選單瀏覽的來源（website），說明文字由 _selection_summary_embed 依來源切換
+        view = CourseQueryView(self.requester, on_back=self.return_to_main, filter_options=filter_options)
+        embed = view._selection_summary_embed()
         await interaction.edit_original_response(embed=embed, view=view, attachments=[])
 
     @discord.ui.button(label="🔔 切換DM推播", style=discord.ButtonStyle.secondary, row=1)

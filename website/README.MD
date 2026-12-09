@@ -50,7 +50,7 @@ website/
 | `delete_leave` | `getRevokable` 找出相符假單後 `POST /user/leave-application/revoke` |
 | `get_rewards` | `POST /user/reward-punishment`（`SYEAR`/`SEME` 為 `"all"`） |
 | `get_score_alerts` | `POST /user/learning-alert` |
-| `get_course_year_term` / `get_course_departments` | `POST /course/options` |
+| `get_course_year_term` / `get_course_departments` / `get_course_basic_data` | `POST /course/options`（`get_course_basic_data` 回傳原始選項，`NptuRequester.get_course_filter_options` 從 `common_course_type` 取出共選／通識清單） |
 | `query_school_courses` | `POST /course/search`（每頁 20 筆，最多抓 10 頁） |
 | `get_course_detail` | `GET /course/{OPEN_ID}` |
 | `search_library_books` / `get_library_book_detail` | `GET /library/search`、`POST /library/book/{id}` |
@@ -82,7 +82,7 @@ application 的 Adapter 直接回傳 APP API 原始資料，`ARCHITECTURE.md` �
 
 | 功能代號 | 原因 | 隱藏的介面 |
 | :--- | :--- | :--- |
-| `course_browse_all` | 網站課程搜尋**必須輸入課名或教師姓名**（伺服器回 `查詢教師姓名或科目名稱不可都為空`） | 課程查詢的「📋 查詢全校課表」按鈕、「🗓️ 星期快速瀏覽」下拉選單；主控台課程查詢說明文字 |
+| `course_browse_all` | 網站課程搜尋**必須輸入課名或教師姓名**（伺服器回 `查詢教師姓名或科目名稱不可都為空`） | 課程查詢的學期／系所／共選下拉選單與「✅ 送出查詢」按鈕；`/course`、主控台課程查詢與翻頁時的選單操作說明（改顯示關鍵字搜尋說明） |
 | `classroom` | 教室查詢依賴「不輸入關鍵字查全校課表」，且網站沒有校園地點資料 | `/classroom` 指令（不註冊） |
 | `library_open_time` | 網站沒有圖書館開館時間資料 | 圖書館的「🕒 開館時間」按鈕；`/library` 未輸入關鍵字時改顯示提示 |
 
@@ -90,7 +90,8 @@ application 的 Adapter 直接回傳 APP API 原始資料，`ARCHITECTURE.md` �
 
 * `get_locations`、`get_map_poi`、`get_library_news`：網站沒有對應端點，目前 UI 只有教室查詢會用到。
 * 館藏查詢的 `qtype`（書名／作者／ISBN）無法區分：網站只有單一關鍵字搜尋，一律以關鍵字查詢。
-* `/course` 只填星期、沒填課名或教師時，會顯示上述伺服器錯誤訊息。
+* `/course` 只填星期、沒填課名或教師時，會在本機擋下並顯示「必須輸入課程名稱或教師姓名」的錯誤訊息，不會送出請求。
+* 關鍵字搜尋可以再加系所篩選（`deptID`，名稱或代碼皆可）；共選／通識篩選（`commonID`）只有下拉選單會用到，website 來源隱藏了下拉選單，所以介面上無法使用，`query_school_courses` 本身支援。
 * 課程查詢結果最多 200 筆（每頁 20 筆，最多抓 10 頁），超過的部分不會顯示。
 * 課程查詢結果的課名保留網站自己的標記，例如 `課程名稱[程]`、`課程名稱[程][遠]`。
 * 課程詳細資料沒有科目代碼，`subj_ID` 為空，畫面顯示 `-`。
@@ -148,5 +149,7 @@ asyncio.run(main())
 ```
 
 已驗證項目（2026-12-04，以實際帳號測試）：登入與 Session 還原、Session 失效自動重新登入、學期、成績（含 GPA 與官方平均一致）、趨勢圖、課表圖（必選修顏色、節次位置、連堂合併）、缺曠統計、缺曠紀錄、假別、獎懲、學習預警、可撤銷假單列表、成績與請假異動偵測、課程搜尋（含星期與節次篩選、分頁）、課程詳細與每週進度、系所清單、館藏搜尋與館藏詳細，以及兩種資料來源下 UI 按鈕與指令的顯示。
+
+追加驗證（2026-12-10，配合新版課程查詢介面，腳本測試）：課程篩選選項（學期、系所、共選／通識）、關鍵字加系所篩選、關鍵字加共選篩選、只選系所時在本機擋下、搜尋視窗的系所名稱／代碼解析、website 來源不顯示下拉選單與送出按鈕，以及斜線指令維持 11 個。新版介面尚未在 Discord 實機測試。
 
 Discord 實機測試（2026-12-04，`NPTU_DEFAULT_SOURCE=website`）：`/panel` 面板與各項功能皆正常。尚未實測的只有**實際送出請假申請**與**撤回假單**（見上方請假功能）。
