@@ -24,7 +24,9 @@ def render_score_trend_png(
       - credits: float (earned credits)
     """
     width, height = 1600, 920
-    img = Image.new("RGBA", (width, height), "#181A1F")
+    # 畫布用 RGB、畫筆用 RGBA：Pillow 只有在這個組合下才會把半透明顏色與底色混合。
+    # 畫布若是 RGBA，半透明填色會直接覆寫像素的 alpha，最後轉 RGB 時變成不透明的實心色塊。
+    img = Image.new("RGB", (width, height), "#181A1F")
     draw = ImageDraw.Draw(img, "RGBA")
     font_path = _resolve_font_path()
 
