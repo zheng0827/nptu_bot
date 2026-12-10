@@ -52,8 +52,8 @@ class Setting:
 
 
 SETTINGS: tuple[Setting, ...] = (
-    # NptuRequester.py：os.getenv("NPTU_DEFAULT_SOURCE", "application")
-    Setting("NPTU_DEFAULT_SOURCE", "資料來源", "application", "choice", ("website", "application")),
+    # NptuRequester.py：os.getenv("NPTU_DEFAULT_SOURCE", "website")
+    Setting("NPTU_DEFAULT_SOURCE", "資料來源", "website", "choice", ("website", "application")),
     # discord_bot.py：max(5, int(os.getenv("NPTU_POLL_INTERVAL_MINUTES", "30")))
     Setting("NPTU_POLL_INTERVAL_MINUTES", "DM 推播檢查間隔", "30", "int", minimum=5, unit="分鐘（最少 5）"),
     # NptuRequester.py：int(os.getenv("NPTU_CACHE_TTL", "300"))
@@ -868,7 +868,7 @@ class LauncherApp:
         self.settings_changed_while_running = False
         self.started_at = time.monotonic()
         self.hint_text.configure(text="")
-        source = self.file_values.get("NPTU_DEFAULT_SOURCE") or "application（預設）"
+        source = self.file_values.get("NPTU_DEFAULT_SOURCE") or "website（預設）"
         self.log_line(f"[啟動器] 啟動 bot，資料來源：{source}")
         self._set_status("啟動中…", "Orange")
         self._update_buttons()

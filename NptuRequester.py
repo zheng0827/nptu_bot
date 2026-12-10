@@ -102,7 +102,7 @@ class NptuRequester:
         dumper: TempDataDumper | None = None,
         cache_ttl: int | None = None,
     ):
-        self.default_source = (default_source or os.getenv("NPTU_DEFAULT_SOURCE", "application")).strip().lower()
+        self.default_source = (default_source or os.getenv("NPTU_DEFAULT_SOURCE", "website")).strip().lower()
         self.storage = storage or BotStorage()
         self.dumper = dumper or TempDataDumper()
         self.cache_ttl = cache_ttl if cache_ttl is not None else int(os.getenv("NPTU_CACHE_TTL", "300"))

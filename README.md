@@ -45,7 +45,7 @@
    | `DISCORD_OWNER_ID` | 自己的 Discord 使用者 ID（Discord 設定開啟「開發者模式」後，對自己按右鍵「複製使用者 ID」）。**一定要設定**，否則所有人都能使用個人功能 |
    | `STUDENT_ID`、`PASSWORD` | 校務系統的學號與密碼 |
    | `NPTU_APP_3DES_KEY` | 只有 application 資料來源需要，見下方「資料來源」 |
-   | `NPTU_DEFAULT_SOURCE` | `website` 或 `application`，預設 `application` |
+   | `NPTU_DEFAULT_SOURCE` | `website` 或 `application`，預設 `website` |
    | `NPTU_POLL_INTERVAL_MINUTES` | 私訊通知的檢查間隔（分鐘），預設 30，最少 5 |
    | `NPTU_CACHE_TTL` | 查詢快取時間（秒），預設 300，0 表示不快取 |
    | `NPTU_DUMP_TEMP_DATA` | 是否把抓到的原始資料存到 `temp_data/`，除錯用，預設關閉 |
@@ -79,21 +79,22 @@
 
 Bot 可以從兩個地方取得校務資料，兩者輸出相同的欄位格式，切換時只要修改 `.env` 的 `NPTU_DEFAULT_SOURCE`，其他程式不需要改動。
 
-| | website | application |
+| | website（預設） | application |
 | :--- | :--- | :--- |
 | 資料來源 | 行動屏大 RWD 網站 | 行動屏大 Android APP 使用的 API |
 | 需要的設定 | 學號、密碼 | 學號、密碼、3DES 金鑰 |
 | 功能 | 隱藏網站沒有提供的 3 項功能 | 全部功能 |
 | 說明文件 | [website/README.MD](website/README.MD) | [application/README.MD](application/README.MD) |
 
-application 來源的參數需要用 3DES 金鑰加密，**本專案不提供金鑰**，沒有金鑰請使用 website 來源。公開查詢（課程、圖書館等）不需要登入，兩種來源都可以使用。
+application 來源的參數需要用 3DES 金鑰加密，**本專案不提供金鑰**。預設使用 website 來源，有金鑰再改成 application。公開查詢（課程、圖書館等）不需要登入，兩種來源都可以使用。
 
 ## 隱私與安全
 
 * **一定要設定 `DISCORD_OWNER_ID`。** 沒有設定時，`python main.py` 仍然可以啟動，但伺服器裡的任何人都能查詢你的成績和請假。圖形化啟動器在沒有設定時會拒絕啟動，這也是推薦使用啟動器的原因之一。
+* **查詢結果會公開在頻道中。** 課表、成績、缺曠等查詢結果會直接顯示在頻道裡，同一個頻道的人都看得到；「僅擁有者」只限制誰能操作，不限制誰能看。建議在只有自己的私人伺服器使用。
 * **不要分享 `data/` 資料夾。** 登入狀態（登入憑證或 Cookie）以明文存在 `data/nptu_bot.sqlite3`，別人拿到就能用你的身分查詢資料。
 * **`temp_data/` 存有原始資料。** 開啟 `NPTU_DUMP_TEMP_DATA` 後，成績、課表等回應會存成 JSON（密碼與憑證會先遮蔽）。除錯完請關閉並刪除這個資料夾。
-* `.env`、`data/`、`temp_data/` 都已列在 `.gitignore`，不會被 commit。
+* `.env`、`data/`、`temp_data/` 與虛擬環境資料夾（`venv/`、`.venv/`、`env/`）都已列在 `.gitignore`，不會被 commit。
 * 目前一個 Bot 只服務一位使用者（擁有者）。
 * 送出與撤回請假會真的修改學校的資料，Bot 會先顯示確認畫面，按下確認才會送出。
 

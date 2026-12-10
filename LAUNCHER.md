@@ -33,7 +33,7 @@
 
 | 設定 | `.env` 名稱 | 預設值 | 說明 |
 | :--- | :--- | :--- | :--- |
-| 資料來源 | `NPTU_DEFAULT_SOURCE` | `application` | `website` 為學校 RWD 網站；`application` 為行動屏大 APP，個人功能需要 `NPTU_APP_3DES_KEY` |
+| 資料來源 | `NPTU_DEFAULT_SOURCE` | `website` | `website` 為學校 RWD 網站；`application` 為行動屏大 APP，個人功能需要 `NPTU_APP_3DES_KEY` |
 | DM 推播檢查間隔 | `NPTU_POLL_INTERVAL_MINUTES` | `30` | 分鐘，最少 5 |
 | 查詢快取時間 | `NPTU_CACHE_TTL` | `300` | 秒，0 表示不快取 |
 | 保存原始資料到 temp_data/ | `NPTU_DUMP_TEMP_DATA` | `false` | 開啟時會把抓到的成績、課表等存成 JSON，除錯用；日常使用建議關閉 |
