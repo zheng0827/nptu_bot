@@ -1,13 +1,10 @@
 # 來源：行動屏大 RWD 網站 (`website/`)
 
-本資料夾負責「行動屏大 RWD 網站」資料來源的爬蟲與 API 適配實作。
+這個資料夾是「行動屏大 RWD 網站」資料來源的實作：直接呼叫網站前端使用的 JSON API，取得個人校務資料與公開資料。
 
-## 開發前必讀
-請先閱讀專案根目錄的 **[`ARCHITECTURE.md`](../ARCHITECTURE.md)**，裡面完整說明了：
-1. **固定資料結構規格（Data Contract）**：`website/Adapter.py` 必須繼承 `core/base_adapter.py` 的 `BaseNptuAdapter`，並將抓回的資料轉換為文件第 4 節規定的標準欄位名稱。
-2. **非同步與快取規範**：請使用 `httpx.AsyncClient`（全 `async def`），並透過 `self.dumper.dump("website", ...)` 保存原始抓包至 `temp_data/`。
+在 `.env` 設定 `NPTU_DEFAULT_SOURCE=website` 即可使用，只需要 `STUDENT_ID` 與 `PASSWORD`，不需要 3DES 金鑰。
 
-網站做不到的功能由 `ui/features.py` 依資料來源隱藏，詳見下方「網站做不到的功能」；application 來源的行為不受影響。
+`Adapter.py` 實作 `core/base_adapter.py` 的 `BaseNptuAdapter`，並把網站的回應轉換成與 application 來源相同的標準欄位，介面層不需要知道資料來自哪個來源。網站做不到的功能由 `ui/features.py` 依資料來源隱藏，詳見下方「網站做不到的功能」；application 來源的行為不受影響。
 
 ## 檔案結構
 ```text
@@ -16,14 +13,9 @@ website/
 ├── __init__.py
 ├── Adapter.py      # WebsiteAdapter：實作 BaseNptuAdapter，負責跨端點補欄位；保留 Adapter = WebsiteAdapter
 ├── client.py       # NptuWebClient：Cookie Session 登入、自動重新登入、temp_data 保存
-├── parser.py       # 網站原始回應 -> ARCHITECTURE.md 第 4 節標準欄位（純資料轉換，不發請求）
+├── parser.py       # 網站原始回應 -> 標準欄位（純資料轉換，不發請求）
 └── constants.py    # 網址、節次代碼對照、課程資訊欄位對照
 ```
-
-## 測試切換方式
-在 `.env` 設定 `NPTU_DEFAULT_SOURCE=website` 即可讓整個 Discord Bot 無縫切換使用本來源進行測試。
-
----
 
 ## 網站 API 概要
 
@@ -57,7 +49,7 @@ website/
 
 ## 與 application 來源的差異與補救方式
 
-application 的 Adapter 直接回傳 APP API 原始資料，`ARCHITECTURE.md` 第 4 節的欄位就是 APP 的格式；網站 API 是另一套較精簡的後端，以下欄位需要在 `website/` 內補齊或轉換。
+application 的 Adapter 直接回傳 APP API 原始資料，標準欄位就是 APP 的格式；網站 API 是另一套較精簡的後端，以下欄位需要在 `website/` 內補齊或轉換。
 
 | 項目 | 問題 | 做法 | 查不到時 |
 | :--- | :--- | :--- | :--- |
@@ -100,7 +92,7 @@ application 的 Adapter 直接回傳 APP API 原始資料，`ARCHITECTURE.md` �
 
 ---
 
-## 請假功能（申請、撤銷已完成實測）
+## 請假功能
 
 `submit_leave` 與 `delete_leave` 的格式依網站前端程式碼實作，申請與撤銷皆已用真實假單完成實測。
 
@@ -115,7 +107,7 @@ application 的 Adapter 直接回傳 APP API 原始資料，`ARCHITECTURE.md` �
 
 ---
 
-## 已知待討論
+## 已知限制
 
 * **暑期在成績趨勢圖的位置**：網站把暑期課程標為該學年的暑期（例如 `115-3`），但暑假實際上在該學年第 1 學期開始之前，`NptuRequester.get_score_trend` 依學年、學期代號排序，因此會排在同學年第 1 學期之後。只影響圖上點的先後，不影響平均與 GPA。
 * **暑期的 `sco_AVG`**：網站回傳的班級名次與操行成績可能是 `0/0`、`0`，這是網站原始資料，不是轉換錯誤。
@@ -124,7 +116,7 @@ application 的 Adapter 直接回傳 APP API 原始資料，`ARCHITECTURE.md` �
 
 ## 測試方式
 
-不啟動 Discord Bot，直接透過 `NptuRequester` 呼叫（參考 `ARCHITECTURE.md` 第 5 節）：
+不啟動 Discord Bot，直接透過 `NptuRequester` 呼叫：
 
 ```python
 import asyncio
@@ -144,9 +136,3 @@ async def main():
 
 asyncio.run(main())
 ```
-
-已驗證項目（2026-12-04，以實際帳號測試）：登入與 Session 還原、Session 失效自動重新登入、學期、成績（含 GPA 與官方平均一致）、趨勢圖、課表圖（必選修顏色、節次位置、連堂合併）、缺曠統計、缺曠紀錄、假別、獎懲、學習預警、可撤銷假單列表、成績與請假異動偵測、課程搜尋（含星期與節次篩選、分頁）、課程詳細與每週進度、系所清單、館藏搜尋與館藏詳細，以及兩種資料來源下 UI 按鈕與指令的顯示。
-
-追加驗證（2026-12-10，配合新版課程查詢介面，腳本測試）：課程篩選選項（學期、系所、共選／通識）、關鍵字加系所篩選、關鍵字加共選篩選、只選系所時在本機擋下、搜尋視窗的系所名稱／代碼解析、website 來源不顯示下拉選單與送出按鈕，以及斜線指令維持 11 個。同日在 Discord 實機確認：website 來源的課程查詢與翻頁只顯示關鍵字搜尋說明，沒有下拉選單與「送出查詢」。
-
-Discord 實機測試（2026-12-04，`NPTU_DEFAULT_SOURCE=website`）：`/panel` 面板與各項功能皆正常。請假申請與撤回假單之後也已用真實假單完成實測（見上方請假功能）。

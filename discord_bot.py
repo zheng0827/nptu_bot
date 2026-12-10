@@ -482,7 +482,7 @@ class NptuBot(discord.Client):
         # === Owner Utility Commands ===
         @tree.command(name="notify", description="管理成績與請假 DM 異動推播通知（僅限擁有者）")
         @app_commands.describe(
-            action="status(檢視狀態) / toggle(開關推播) / check_now(立即檢查) / demo_test(發送模擬DM推播供簡報截圖)"
+            action="status(檢視狀態) / toggle(開關推播) / check_now(立即檢查) / demo_test(發送模擬DM推播)"
         )
         async def cmd_notify(
             interaction: discord.Interaction,

@@ -36,7 +36,7 @@
 | 資料來源 | `NPTU_DEFAULT_SOURCE` | `application` | `website` 為學校 RWD 網站；`application` 為行動屏大 APP，個人功能需要 `NPTU_APP_3DES_KEY` |
 | DM 推播檢查間隔 | `NPTU_POLL_INTERVAL_MINUTES` | `30` | 分鐘，最少 5 |
 | 查詢快取時間 | `NPTU_CACHE_TTL` | `300` | 秒，0 表示不快取 |
-| 保存原始資料到 temp_data/ | `NPTU_DUMP_TEMP_DATA` | `true` | 開啟時會把抓到的成績、課表等存成 JSON；日常使用建議關閉 |
+| 保存原始資料到 temp_data/ | `NPTU_DUMP_TEMP_DATA` | `false` | 開啟時會把抓到的成績、課表等存成 JSON，除錯用；日常使用建議關閉 |
 
 * 預設值與程式中的預設值相同。和預設值一樣時顯示灰色「預設」，不同時顯示「已修改（預設：X）」，旁邊的「還原」可改回預設值。
 * `.env` 裡的值是空白或無效時（例如 `NPTU_CACHE_TTL=` 留空會讓 bot 無法啟動），會顯示紅字，按「儲存設定」就會寫入正確的值。

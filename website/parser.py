@@ -1,4 +1,4 @@
-"""將行動屏大 RWD 網站的原始回應轉換為 ARCHITECTURE.md 第 4 節規定的標準欄位。
+"""將行動屏大 RWD 網站的原始回應轉換為與 application 來源相同的標準欄位。
 
 本模組只做純資料轉換，不發送任何請求；跨端點補欄位（subj_ID、must_TXT）由 Adapter 負責。
 """

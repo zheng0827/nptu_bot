@@ -58,8 +58,8 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("NPTU_POLL_INTERVAL_MINUTES", "DM 推播檢查間隔", "30", "int", minimum=5, unit="分鐘（最少 5）"),
     # NptuRequester.py：int(os.getenv("NPTU_CACHE_TTL", "300"))
     Setting("NPTU_CACHE_TTL", "查詢快取時間", "300", "int", minimum=0, unit="秒（0 表示不快取）"),
-    # core/base_adapter.py：os.getenv("NPTU_DUMP_TEMP_DATA", "true")
-    Setting("NPTU_DUMP_TEMP_DATA", "保存原始資料到 temp_data/", "true", "bool"),
+    # core/base_adapter.py：os.getenv("NPTU_DUMP_TEMP_DATA", "false")
+    Setting("NPTU_DUMP_TEMP_DATA", "保存原始資料到 temp_data/", "false", "bool"),
 )
 
 

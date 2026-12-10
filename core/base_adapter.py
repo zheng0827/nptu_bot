@@ -59,7 +59,7 @@ class TempDataDumper:
     """Saves every fetched API payload into temp_data/ as JSON for schema inspection."""
 
     def __init__(self, base_dir: Path | str | None = None, enabled: bool | None = None):
-        env_enabled = os.getenv("NPTU_DUMP_TEMP_DATA", "true").strip().lower()
+        env_enabled = os.getenv("NPTU_DUMP_TEMP_DATA", "false").strip().lower()
         self.enabled = (env_enabled not in {"0", "false", "no", "off"}) if enabled is None else enabled
         self.base_dir = Path(base_dir or os.getenv("NPTU_TEMP_DATA_DIR", "temp_data"))
 
