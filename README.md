@@ -53,13 +53,27 @@
 
 4. **啟動 Bot**，二選一：
 
-   ```powershell
-   python main.py
-   ```
+   * **雙擊 `launcher.pyw`（推薦）**：開啟圖形化啟動器，可以在視窗中修改設定、啟動與停止 Bot，見下方「圖形化啟動器」。
+   * 在終端機執行：
 
-   或雙擊 `launcher.pyw` 開啟圖形化啟動器，可以在視窗中修改設定、啟動與停止 Bot，說明見 [LAUNCHER.md](LAUNCHER.md)。
+     ```powershell
+     python main.py
+     ```
 
 5. 在 Discord 頻道輸入 `/panel`。斜線指令第一次註冊可能需要等幾分鐘才會出現。
+
+## 圖形化啟動器
+
+不想打指令的話，可以用 `launcher.pyw` 完成設定與啟動：
+
+* 雙擊 `launcher.pyw` 開啟。雙擊沒反應時（例如只裝了 Anaconda），在專案資料夾執行 `python launcher.pyw`。
+* 還沒有 `.env` 時，會詢問是否用 `.env.example` 建立一份。
+* 會自動尋找已安裝 `requirements.txt` 套件的 Python，找不到時會列出缺少什麼。
+* 可以在視窗中修改常用設定、輸入學號密碼與 Token，密碼和 Token 不會顯示出來。
+* 沒有設定 `DISCORD_OWNER_ID` 時不允許啟動，避免別人使用你的個人功能。
+* 可以勾選「意外結束時自動重新啟動」，網路中斷造成 Bot 結束時會自動重新啟動。
+
+詳細說明見 [LAUNCHER.md](LAUNCHER.md)。
 
 ## 資料來源
 
@@ -76,7 +90,7 @@ application 來源的參數需要用 3DES 金鑰加密，**本專案不提供金
 
 ## 隱私與安全
 
-* **一定要設定 `DISCORD_OWNER_ID`。** 沒有設定時，`python main.py` 仍然可以啟動，但伺服器裡的任何人都能查詢你的成績和請假。圖形化啟動器在沒有設定時會拒絕啟動。
+* **一定要設定 `DISCORD_OWNER_ID`。** 沒有設定時，`python main.py` 仍然可以啟動，但伺服器裡的任何人都能查詢你的成績和請假。圖形化啟動器在沒有設定時會拒絕啟動，這也是推薦使用啟動器的原因之一。
 * **不要分享 `data/` 資料夾。** 登入狀態（登入憑證或 Cookie）以明文存在 `data/nptu_bot.sqlite3`，別人拿到就能用你的身分查詢資料。
 * **`temp_data/` 存有原始資料。** 開啟 `NPTU_DUMP_TEMP_DATA` 後，成績、課表等回應會存成 JSON（密碼與憑證會先遮蔽）。除錯完請關閉並刪除這個資料夾。
 * `.env`、`data/`、`temp_data/` 都已列在 `.gitignore`，不會被 commit。
