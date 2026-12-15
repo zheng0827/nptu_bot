@@ -10,6 +10,7 @@ import discord
 from discord import app_commands
 from discord.ext import tasks
 
+from common.constants import DEFAULT_LIBRARY_VENUES
 from NptuRequester import AttendanceFilter, NptuRequester, ScopeType
 from ui.formatters import (
     build_attendance_records_embed,
@@ -18,6 +19,7 @@ from ui.formatters import (
     build_course_detail_embed,
     build_generic_personal_embed,
     build_leave_notify_embed,
+    build_library_schedule_embed,
     build_library_search_embed,
     build_main_panel_embed,
     build_public_courses_embed,
@@ -36,7 +38,13 @@ from ui.views_personal import (
     ScheduleView,
     ScoreView,
 )
-from ui.views_public import ClassroomView, CourseDetailView, CourseQueryView, LibraryView
+from ui.views_public import (
+    ClassroomView,
+    CourseDetailView,
+    CourseQueryView,
+    LibraryScheduleView,
+    LibraryView,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -442,6 +450,46 @@ class NptuBot(discord.Client):
                 await interaction.followup.send(
                     embed=discord.Embed(title="❌ 圖書查詢失敗", description=str(exc), color=0xE74C3C)
                 )
+
+        @tree.command(name="library_schedule", description="【免登入】屏大圖書館場地預約總表與單一場地課表圖（所有人可用）")
+        @app_commands.describe(
+            date="查詢日期（YYYY/MM/DD 或 YYYY-MM-DD，留空查全部近期）",
+            venue="場地名稱（選擇單一場地會自動繪製類課表圖表，留空查全部場地）",
+            applicant="申請人姓名關鍵字（留空查全部）",
+        )
+        async def cmd_library_schedule(
+            interaction: discord.Interaction,
+            date: str = "",
+            venue: str = "",
+            applicant: str = "",
+        ) -> None:
+            await interaction.response.defer()
+            try:
+                res = await self.requester.query_library_schedule(
+                    date=date,
+                    venue=venue,
+                    applicant=applicant,
+                )
+                panel = MainPanelView(self.requester, self.owner_id)
+                view = LibraryScheduleView(self.requester, res, page=0, on_back=panel.return_to_main)
+                await interaction.followup.send(
+                    embed=build_library_schedule_embed(res, page=0, page_size=view.PAGE_SIZE),
+                    files=view.build_attachments(),
+                    view=view,
+                )
+            except Exception as exc:
+                await interaction.followup.send(
+                    embed=discord.Embed(title="❌ 查詢圖書館場地預約失敗", description=str(exc), color=0xE74C3C)
+                )
+
+        @cmd_library_schedule.autocomplete("venue")
+        async def _autocomplete_library_venue(
+            _interaction: discord.Interaction,
+            current: str,
+        ) -> list[app_commands.Choice[str]]:
+            kw = current.strip().lower()
+            matched = [v for v in DEFAULT_LIBRARY_VENUES if not kw or kw in v.lower()]
+            return [app_commands.Choice(name=v, value=v) for v in matched[:25]]
 
         @tree.command(name="classroom", description="【免登入】教室使用狀況與校園地點查詢（所有人可用）")
         @app_commands.describe(

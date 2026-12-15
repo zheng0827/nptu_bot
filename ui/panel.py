@@ -10,6 +10,7 @@ from NptuRequester import NptuRequester
 from ui.features import supports
 from ui.formatters import (
     build_generic_personal_embed,
+    build_library_schedule_embed,
     build_main_panel_embed,
     build_schedule_embed,
 )
@@ -20,7 +21,7 @@ from ui.views_personal import (
     ScheduleView,
     ScoreView,
 )
-from ui.views_public import CourseQueryView
+from ui.views_public import CourseQueryView, LibraryScheduleView
 
 
 class MainPanelView(discord.ui.View):
@@ -185,6 +186,23 @@ class MainPanelView(discord.ui.View):
         view = CourseQueryView(self.requester, on_back=self.return_to_main, filter_options=filter_options)
         embed = view._selection_summary_embed()
         await interaction.edit_original_response(embed=embed, view=view, attachments=[])
+
+    @discord.ui.button(label="🏛️ 圖書館場地", style=discord.ButtonStyle.success, row=1)
+    async def btn_library_schedule(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        await interaction.response.defer()
+        try:
+            res = await self.requester.query_library_schedule()
+            view = LibraryScheduleView(self.requester, res, on_back=self.return_to_main)
+            await interaction.edit_original_response(
+                embed=build_library_schedule_embed(res, page=0, page_size=view.PAGE_SIZE),
+                view=view,
+                attachments=view.build_attachments(),
+            )
+        except Exception as exc:
+            await interaction.edit_original_response(
+                embed=discord.Embed(title="❌ 載入場地預約總表失敗", description=str(exc), color=0xE74C3C),
+                view=self,
+            )
 
     @discord.ui.button(label="🔔 切換DM推播", style=discord.ButtonStyle.secondary, row=1)
     async def btn_toggle_notify(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:

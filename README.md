@@ -23,6 +23,7 @@
 | `/auth` | 手動登入、清除登入狀態或檢視登入狀態 | 僅擁有者 |
 | `/course` | 全校課程與課綱查詢（免登入） | 所有人 |
 | `/library` | 圖書館館藏與開館時間查詢（免登入） | 所有人 |
+| `/library_schedule` | 圖書館場地預約總表與單一場地課表圖（免登入） | 所有人 |
 | `/classroom` | 教室使用狀況與校園地點查詢（免登入） | 所有人 |
 
 「僅擁有者」是指 `.env` 中 `DISCORD_OWNER_ID` 設定的那個 Discord 帳號。使用 website 資料來源時，`/classroom` 不會出現，部分選項也會隱藏，詳見 [website/README.MD](website/README.MD)。
@@ -111,10 +112,12 @@ nptu_bot/
 │   ├── storage.py       # SQLite：登入狀態、快取、通知快照、設定
 │   ├── gpa.py           # 屏大 4.0 GPA 換算
 │   ├── schedule_renderer.py      # 課表圖片繪製（Pillow）
+│   ├── library_schedule_renderer.py # 圖書館單一場地類課表圖片繪製（Pillow）
 │   └── score_chart_renderer.py   # 成績趨勢圖繪製（Pillow）
 ├── ui/                  # Discord 介面：主控台、按鈕、選單、訊息排版
 ├── application/         # 資料來源一：行動屏大 APP API
-└── website/             # 資料來源二：行動屏大 RWD 網站 API
+├── website/             # 資料來源二：行動屏大 RWD 網站 API
+└── common/              # 通用來源：跨來源共用的公開服務（例如圖書館場地預約）
 ```
 
 介面層（`discord_bot.py`、`ui/`）不直接發送網路請求，一律透過 `NptuRequester` 取得資料；`NptuRequester` 再依設定選擇 `application/` 或 `website/` 的 Adapter（轉接層）。兩個 Adapter 都繼承 `core/base_adapter.py` 的 `BaseNptuAdapter`，並回傳相同的標準欄位。

@@ -593,6 +593,82 @@ def build_library_search_embed(qtext: str, qtype: str, data: Any) -> discord.Emb
     return embed
 
 
+def build_library_schedule_embed(
+    result: Mapping[str, Any],
+    *,
+    page: int = 0,
+    page_size: int = 10,
+) -> discord.Embed:
+    """將圖書館場地預約查詢結果格式化為 Discord Embed 總表（單一場地時附帶類課表圖表）。"""
+    selected_date = str(result.get("date") or "").strip()
+    selected_venue = str(result.get("venue") or "").strip()
+    selected_applicant = str(result.get("applicant") or "").strip()
+    chart_venue = str(result.get("chart_venue") or "").strip()
+    records: Sequence[Mapping[str, Any]] = result.get("records") or []
+    has_chart = bool(result.get("png_bytes"))
+
+    title = f"🏛️ {chart_venue} — 場地預約總表" if chart_venue else "🏛️ 屏大圖書館場地預約總表"
+    date_lbl = selected_date or "全部近期"
+    venue_lbl = selected_venue or "全部場地"
+    app_lbl = selected_applicant or "全部"
+
+    desc_lines = [
+        f"**篩選條件**：日期 `{date_lbl}` ｜ 場地 `{venue_lbl}` ｜ 姓名 `{app_lbl}`",
+        f"**查詢結果**：共 `{len(records)}` 筆預約紀錄",
+    ]
+    if has_chart and chart_venue:
+        desc_lines.append("📊 **單一場地模式**：下方已自動繪製類課表圖表，可一眼檢視空閒與預約時段。")
+    else:
+        desc_lines.append("💡 選擇單一場地後，會自動繪製類似課表的圖表。")
+
+    embed = discord.Embed(
+        title=_truncate(title, 250),
+        description="\n".join(desc_lines),
+        color=COLOR_PUBLIC,
+    )
+
+    total_pages = max(1, (len(records) + page_size - 1) // page_size)
+    page = max(0, min(page, total_pages - 1))
+    start = page * page_size
+    chunk = records[start : start + page_size]
+
+    if not chunk:
+        embed.add_field(
+            name="📭 查無預約紀錄",
+            value="目前篩選條件下沒有任何預約（該時段／場地目前空閒，或可切換其他日期／清除篩選）。",
+            inline=False,
+        )
+    else:
+        by_date: dict[str, list[Mapping[str, Any]]] = {}
+        for rec in chunk:
+            d = str(rec.get("date") or "未指定日期").strip()
+            by_date.setdefault(d, []).append(rec)
+
+        for d, day_rows in by_date.items():
+            lines: list[str] = []
+            for rec in day_rows:
+                v = str(rec.get("venue") or "-").strip()
+                applicant = str(rec.get("applicant") or "-").strip()
+                status = str(rec.get("status") or "").strip()
+                period_txt = str(rec.get("period_text") or "、".join(rec.get("periods") or []) or "-").strip()
+                st_badge = f"（{status}）" if status else ""
+                if chart_venue:
+                    lines.append(f"• **{applicant}**{st_badge} — `{period_txt}`")
+                else:
+                    lines.append(f"• **{v}**｜{applicant}{st_badge}\n  └ `{period_txt}`")
+            embed.add_field(
+                name=f"📅 {d}（本頁 {len(day_rows)} 筆）",
+                value=_truncate("\n".join(lines), 1000),
+                inline=False,
+            )
+
+    if has_chart:
+        embed.set_image(url="attachment://library_schedule.png")
+
+    embed.set_footer(text=f"第 {page + 1}/{total_pages} 頁（共 {len(records)} 筆）｜通用來源 (common)｜免登入公開資料")
+    return embed
+
+
 def build_classroom_embed(result: Mapping[str, Any]) -> discord.Embed:
     rooms: Mapping[str, list[dict[str, Any]]] = result.get("rooms") or {}
     locations: Sequence[Any] = result.get("locations") or []

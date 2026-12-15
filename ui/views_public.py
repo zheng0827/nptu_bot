@@ -1,6 +1,8 @@
 """Public (no-login) interactive Views and Modals open to all server members."""
 from __future__ import annotations
 
+import io
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Coroutine
 
 import discord
@@ -11,6 +13,7 @@ from ui.formatters import (
     build_classroom_embed,
     build_course_detail_embed,
     build_generic_personal_embed,
+    build_library_schedule_embed,
     build_library_search_embed,
     build_public_courses_embed,
 )
@@ -605,6 +608,23 @@ class LibraryView(discord.ui.View):
                 view=self,
             )
 
+    @discord.ui.button(label="🏛️ 場地預約", style=discord.ButtonStyle.success)
+    async def btn_venue_schedule(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        await interaction.response.defer()
+        try:
+            res = await self.requester.query_library_schedule()
+            view = LibraryScheduleView(self.requester, res, on_back=self.on_back)
+            await interaction.edit_original_response(
+                embed=build_library_schedule_embed(res, page=0, page_size=view.PAGE_SIZE),
+                view=view,
+                attachments=view.build_attachments(),
+            )
+        except Exception as exc:
+            await interaction.edit_original_response(
+                embed=discord.Embed(title="❌ 查詢場地預約失敗", description=str(exc), color=0xE74C3C),
+                view=self,
+            )
+
     @discord.ui.button(label="🏠 返回主控台", style=discord.ButtonStyle.secondary)
     async def btn_back(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if self.on_back:
@@ -654,6 +674,317 @@ class ClassroomView(discord.ui.View):
         await interaction.response.send_modal(ClassroomSearchModal(self.requester, on_back=self.on_back))
 
     @discord.ui.button(label="🏠 返回主控台", style=discord.ButtonStyle.secondary)
+    async def btn_back(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        if self.on_back:
+            await self.on_back(interaction)
+        else:
+            await interaction.response.defer()
+
+
+_TAIPEI_TZ = timezone(timedelta(hours=8))
+
+
+class LibraryScheduleFilterModal(discord.ui.Modal, title="🔍 篩選圖書館場地預約"):
+    date_input = discord.ui.TextInput(
+        label="查詢日期（留空表示全部近期日期）",
+        placeholder="例如：2026/12/15 或 2026-12-15",
+        required=False,
+    )
+    applicant_input = discord.ui.TextInput(
+        label="申請人姓名／關鍵字（留空表示全部）",
+        placeholder="例如：王小明 或 中文系",
+        required=False,
+    )
+
+    def __init__(
+        self,
+        requester: NptuRequester,
+        *,
+        current_date: str = "",
+        current_venue: str = "",
+        current_applicant: str = "",
+        on_back: BackCallback | None = None,
+    ):
+        super().__init__()
+        self.requester = requester
+        self.current_venue = current_venue
+        self.on_back = on_back
+        if current_date:
+            self.date_input.default = current_date
+        if current_applicant:
+            self.applicant_input.default = current_applicant
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer()
+        new_date = str(self.date_input.value or "").strip()
+        new_applicant = str(self.applicant_input.value or "").strip()
+        try:
+            res = await self.requester.query_library_schedule(
+                date=new_date,
+                venue=self.current_venue,
+                applicant=new_applicant,
+            )
+            view = LibraryScheduleView(self.requester, res, page=0, on_back=self.on_back)
+            await interaction.edit_original_response(
+                embed=build_library_schedule_embed(res, page=0, page_size=view.PAGE_SIZE),
+                view=view,
+                attachments=view.build_attachments(),
+            )
+        except Exception as exc:
+            await interaction.edit_original_response(
+                embed=discord.Embed(title="❌ 篩選場地預約失敗", description=str(exc), color=0xE74C3C),
+            )
+
+
+class LibraryScheduleView(discord.ui.View):
+    """互動式圖書館場地預約總表：支援日期、場地、姓名篩選，單一場地自動繪製類課表圖表。"""
+
+    PAGE_SIZE = 10
+    APP_BATCH = 23
+
+    def __init__(
+        self,
+        requester: NptuRequester,
+        result: dict[str, Any],
+        *,
+        page: int = 0,
+        applicant_batch: int = 0,
+        on_back: BackCallback | None = None,
+    ):
+        super().__init__(timeout=300)
+        self.requester = requester
+        self.result = result
+        self.page = page
+        self.applicant_batch = applicant_batch
+        self.on_back = on_back
+
+        self.selected_date = str(result.get("date") or "").strip()
+        self.selected_venue = str(result.get("venue") or "").strip()
+        self.selected_applicant = str(result.get("applicant") or "").strip()
+
+        if not self.on_back:
+            self.remove_item(self.btn_back)
+        self._build_selects()
+
+    def build_attachments(self) -> list[discord.File]:
+        png_bytes = self.result.get("png_bytes")
+        if png_bytes:
+            return [discord.File(io.BytesIO(png_bytes), filename="library_schedule.png")]
+        return []
+
+    def _build_date_choices(self) -> list[str]:
+        today = datetime.now(_TAIPEI_TZ).date()
+        candidates: set[str] = set(self.result.get("available_dates") or [])
+        for offset in range(7):
+            candidates.add((today + timedelta(days=offset)).strftime("%Y/%m/%d"))
+        if self.selected_date:
+            candidates.add(self.selected_date)
+        return sorted(candidates)[:24]
+
+    def _build_selects(self) -> None:
+        # Row 0: 日期選單
+        date_opts: list[discord.SelectOption] = [
+            discord.SelectOption(
+                label="📅 全部近期日期",
+                value="__ALL__",
+                default=(not self.selected_date),
+            )
+        ]
+        for d in self._build_date_choices():
+            date_opts.append(
+                discord.SelectOption(
+                    label=d,
+                    value=d,
+                    default=(d == self.selected_date),
+                )
+            )
+        date_sel = discord.ui.Select(placeholder="📅 選擇查詢日期...", options=date_opts[:25], row=0)
+        date_sel.callback = self._on_pick_date
+        self.add_item(date_sel)
+
+        # Row 1: 場地選單
+        venues = list(self.result.get("venues") or [])
+        if self.selected_venue and self.selected_venue not in venues:
+            venues.insert(0, self.selected_venue)
+        venue_opts: list[discord.SelectOption] = [
+            discord.SelectOption(
+                label="🏛️ 全部場地（顯示總表）",
+                value="__ALL__",
+                default=(not self.selected_venue),
+            )
+        ]
+        for v in venues[:24]:
+            venue_opts.append(
+                discord.SelectOption(
+                    label=v[:100],
+                    description="選擇單一場地將自動繪製類課表圖表",
+                    value=v,
+                    default=(v == self.selected_venue),
+                )
+            )
+        venue_sel = discord.ui.Select(placeholder="🏛️ 選擇場地（單一場地會畫課表圖）...", options=venue_opts[:25], row=1)
+        venue_sel.callback = self._on_pick_venue
+        self.add_item(venue_sel)
+
+        # Row 2: 申請人姓名選單（支援分批切換）
+        applicants = list(self.result.get("available_applicants") or [])
+        if self.selected_applicant and self.selected_applicant not in applicants:
+            applicants.insert(0, self.selected_applicant)
+        total_batches = max(1, (len(applicants) + self.APP_BATCH - 1) // self.APP_BATCH)
+        batch_idx = self.applicant_batch % total_batches
+        slice_apps = applicants[batch_idx * self.APP_BATCH : (batch_idx + 1) * self.APP_BATCH]
+
+        app_opts: list[discord.SelectOption] = [
+            discord.SelectOption(
+                label="👤 全部申請人",
+                value="__ALL__",
+                default=(not self.selected_applicant),
+            )
+        ]
+        for name in slice_apps:
+            app_opts.append(
+                discord.SelectOption(
+                    label=name[:100],
+                    value=name[:100],
+                    default=(name == self.selected_applicant),
+                )
+            )
+        if total_batches > 1:
+            next_idx = (batch_idx + 1) % total_batches
+            app_opts.append(
+                discord.SelectOption(
+                    label=f"➡️ 切換其他申請人（第 {batch_idx + 1}/{total_batches} 批）",
+                    value=f"__NEXT_BATCH__:{next_idx}",
+                )
+            )
+        app_placeholder = (
+            f"👤 選擇申請人（第 {batch_idx + 1}/{total_batches} 批）..."
+            if total_batches > 1
+            else "👤 選擇申請人姓名..."
+        )
+        app_sel = discord.ui.Select(placeholder=app_placeholder, options=app_opts[:25], row=2)
+        app_sel.callback = self._on_pick_applicant
+        self.add_item(app_sel)
+
+    async def _requery_and_update(
+        self,
+        interaction: discord.Interaction,
+        *,
+        date: str | None = None,
+        venue: str | None = None,
+        applicant: str | None = None,
+        force_refresh: bool = False,
+    ) -> None:
+        await interaction.response.defer()
+        q_date = self.selected_date if date is None else date
+        q_venue = self.selected_venue if venue is None else venue
+        q_applicant = self.selected_applicant if applicant is None else applicant
+        try:
+            res = await self.requester.query_library_schedule(
+                date=q_date,
+                venue=q_venue,
+                applicant=q_applicant,
+                force_refresh=force_refresh,
+            )
+            new_view = LibraryScheduleView(self.requester, res, page=0, on_back=self.on_back)
+            await interaction.edit_original_response(
+                embed=build_library_schedule_embed(res, page=0, page_size=new_view.PAGE_SIZE),
+                view=new_view,
+                attachments=new_view.build_attachments(),
+            )
+        except Exception as exc:
+            await interaction.edit_original_response(
+                embed=discord.Embed(title="❌ 查詢場地預約失敗", description=str(exc), color=0xE74C3C),
+                view=self,
+            )
+
+    async def _on_pick_date(self, interaction: discord.Interaction) -> None:
+        val = interaction.data["values"][0]
+        new_date = "" if val == "__ALL__" else val
+        await self._requery_and_update(interaction, date=new_date)
+
+    async def _on_pick_venue(self, interaction: discord.Interaction) -> None:
+        val = interaction.data["values"][0]
+        new_venue = "" if val == "__ALL__" else val
+        await self._requery_and_update(interaction, venue=new_venue)
+
+    async def _on_pick_applicant(self, interaction: discord.Interaction) -> None:
+        val = interaction.data["values"][0]
+        if val.startswith("__NEXT_BATCH__:"):
+            next_batch = int(val.split(":", 1)[1])
+            new_view = LibraryScheduleView(
+                self.requester,
+                self.result,
+                page=self.page,
+                applicant_batch=next_batch,
+                on_back=self.on_back,
+            )
+            await interaction.response.edit_message(
+                embed=build_library_schedule_embed(self.result, page=self.page, page_size=self.PAGE_SIZE),
+                view=new_view,
+            )
+            return
+        new_applicant = "" if val == "__ALL__" else val
+        await self._requery_and_update(interaction, applicant=new_applicant)
+
+    @discord.ui.button(label="🔍 輸入日期／姓名", style=discord.ButtonStyle.primary, row=3)
+    async def btn_custom_filter(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        await interaction.response.send_modal(
+            LibraryScheduleFilterModal(
+                self.requester,
+                current_date=self.selected_date,
+                current_venue=self.selected_venue,
+                current_applicant=self.selected_applicant,
+                on_back=self.on_back,
+            )
+        )
+
+    @discord.ui.button(label="🔄 重新整理", style=discord.ButtonStyle.secondary, row=3)
+    async def btn_refresh(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        await self._requery_and_update(interaction, force_refresh=True)
+
+    @discord.ui.button(label="🧹 清除篩選", style=discord.ButtonStyle.secondary, row=3)
+    async def btn_reset(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        await self._requery_and_update(interaction, date="", venue="", applicant="")
+
+    @discord.ui.button(label="◀ 上頁", style=discord.ButtonStyle.secondary, row=3)
+    async def btn_prev(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        if self.page > 0:
+            new_page = self.page - 1
+            new_view = LibraryScheduleView(
+                self.requester,
+                self.result,
+                page=new_page,
+                applicant_batch=self.applicant_batch,
+                on_back=self.on_back,
+            )
+            await interaction.response.edit_message(
+                embed=build_library_schedule_embed(self.result, page=new_page, page_size=self.PAGE_SIZE),
+                view=new_view,
+            )
+        else:
+            await interaction.response.defer()
+
+    @discord.ui.button(label="下頁 ▶", style=discord.ButtonStyle.secondary, row=3)
+    async def btn_next(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        total = len(self.result.get("records") or [])
+        if (self.page + 1) * self.PAGE_SIZE < total:
+            new_page = self.page + 1
+            new_view = LibraryScheduleView(
+                self.requester,
+                self.result,
+                page=new_page,
+                applicant_batch=self.applicant_batch,
+                on_back=self.on_back,
+            )
+            await interaction.response.edit_message(
+                embed=build_library_schedule_embed(self.result, page=new_page, page_size=self.PAGE_SIZE),
+                view=new_view,
+            )
+        else:
+            await interaction.response.defer()
+
+    @discord.ui.button(label="🏠 返回主控台", style=discord.ButtonStyle.secondary, row=4)
     async def btn_back(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if self.on_back:
             await self.on_back(interaction)

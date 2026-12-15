@@ -8,8 +8,11 @@ import os
 from typing import Any, Callable, Coroutine, Literal
 
 from application.Adapter import ApplicationAdapter
+from common.Adapter import CommonAdapter
+from common.client import normalize_schedule_date
 from core.base_adapter import BaseNptuAdapter, NPTUError, TempDataDumper
 from core.gpa import ScoreSummary, summarize_scores
+from core.library_schedule_renderer import render_library_schedule_png
 from core.schedule_renderer import render_schedule_png
 from core.score_chart_renderer import render_score_trend_png
 from core.storage import BotStorage
@@ -111,6 +114,8 @@ class NptuRequester:
             "application": ApplicationAdapter(storage=self.storage, dumper=self.dumper),
             "website": WebsiteAdapter(storage=self.storage, dumper=self.dumper),
         }
+        # 通用來源（common）：跨 website / application 共用，僅需實作一次
+        self.common = CommonAdapter(dumper=self.dumper)
 
     def get_adapter(self, source: str | None = None) -> BaseNptuAdapter:
         key = (source or self.default_source).strip().lower()
@@ -118,9 +123,13 @@ class NptuRequester:
             raise NPTUError(f"不支援的資料來源：{key}（可用：{', '.join(self._adapters)}）")
         return self._adapters[key]
 
+    def get_common_adapter(self) -> CommonAdapter:
+        return self.common
+
     async def close(self) -> None:
         for adapter in self._adapters.values():
             await adapter.close()
+        await self.common.close()
 
     async def _cached(
         self,
@@ -991,6 +1000,75 @@ class NptuRequester:
             lambda: adapter.get_library_open_time(month=month),
             ttl=1800,
         )
+
+    # =========================================================================
+    # Common Source (通用來源): Library Venue Schedule
+    # =========================================================================
+    async def query_library_schedule(
+        self,
+        date: str = "",
+        venue: str = "",
+        applicant: str = "",
+        *,
+        force_refresh: bool = False,
+        render_chart: bool = True,
+    ) -> dict[str, Any]:
+        """查詢屏大圖書館場地預約總表（透過通用來源 common）；單一場地時自動繪製類課表圖片。"""
+        clean_venue = str(venue or "").strip()
+        norm_date = normalize_schedule_date(date)
+        clean_applicant = str(applicant or "").strip()
+
+        cache_key = f"{self.common.source_name}:lib_schedule:{clean_venue}:{norm_date}"
+        raw = await self._cached(
+            cache_key,
+            lambda: self.common.get_library_schedule(venue=clean_venue, date=norm_date),
+            force_refresh=force_refresh,
+            ttl=180,
+        )
+
+        venues: list[str] = list(raw.get("venues") or [])
+        all_records: list[dict[str, Any]] = list(raw.get("records") or [])
+
+        available_dates = sorted(
+            {str(r.get("date") or "").strip() for r in all_records if str(r.get("date") or "").strip()}
+        )
+        available_applicants = sorted(
+            {str(r.get("applicant") or "").strip() for r in all_records if str(r.get("applicant") or "").strip()}
+        )
+
+        if clean_applicant:
+            kw = clean_applicant.lower()
+            filtered = [r for r in all_records if kw in str(r.get("applicant") or "").lower()]
+        else:
+            filtered = all_records
+
+        distinct_venues = sorted(
+            {str(r.get("venue") or "").strip() for r in filtered if str(r.get("venue") or "").strip()}
+        )
+        chart_venue = clean_venue or (distinct_venues[0] if len(distinct_venues) == 1 else "")
+
+        png_bytes: bytes | None = None
+        if render_chart and chart_venue:
+            png_bytes = await asyncio.to_thread(
+                render_library_schedule_png,
+                chart_venue,
+                filtered,
+                selected_date=norm_date,
+                applicant_filter=clean_applicant,
+            )
+
+        return {
+            "date": norm_date,
+            "venue": clean_venue,
+            "applicant": clean_applicant,
+            "venues": venues,
+            "available_dates": available_dates,
+            "available_applicants": available_applicants,
+            "records": filtered,
+            "total_before_applicant_filter": len(all_records),
+            "chart_venue": chart_venue,
+            "png_bytes": png_bytes,
+        }
 
     # =========================================================================
     # Background Polling Diff Engine (Score & Leave Notifications -> DM)
