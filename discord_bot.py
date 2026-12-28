@@ -73,6 +73,7 @@ class NptuBot(discord.Client):
         self._register_commands()
 
     async def setup_hook(self) -> None:
+        self.add_view(MainPanelView(self.requester, self.owner_id))
         self.poll_notifications.change_interval(minutes=self.poll_minutes)
         self.poll_notifications.start()
         synced = await self.tree.sync()

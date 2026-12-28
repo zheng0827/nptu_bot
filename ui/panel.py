@@ -28,7 +28,7 @@ class MainPanelView(discord.ui.View):
     """Unified NPTU Bot control panel: Row 0 = Personal (Owner only), Row 1 = Demo & Public."""
 
     def __init__(self, requester: NptuRequester, owner_id: int | None):
-        super().__init__(timeout=600)
+        super().__init__(timeout=None)
         self.requester = requester
         self.owner_id = owner_id
 
@@ -58,7 +58,7 @@ class MainPanelView(discord.ui.View):
             await interaction.response.edit_message(embed=embed, view=view, attachments=[])
 
     # === Row 0: Personal Academic (Owner Only) ===
-    @discord.ui.button(label="📅 課表", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="📅 課表", style=discord.ButtonStyle.primary, row=0, custom_id="nptu_panel:schedule")
     async def btn_schedule(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if not await self._require_owner(interaction):
             return
@@ -88,7 +88,7 @@ class MainPanelView(discord.ui.View):
                 view=self,
             )
 
-    @discord.ui.button(label="🎓 成績 & GPA", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="🎓 成績 & GPA", style=discord.ButtonStyle.primary, row=0, custom_id="nptu_panel:score")
     async def btn_score(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if not await self._require_owner(interaction):
             return
@@ -112,14 +112,14 @@ class MainPanelView(discord.ui.View):
                 view=self,
             )
 
-    @discord.ui.button(label="📋 缺曠課", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="📋 缺曠課", style=discord.ButtonStyle.primary, row=0, custom_id="nptu_panel:attendance")
     async def btn_attendance(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if not await self._require_owner(interaction):
             return
         view = AttendanceView(self.requester, self.owner_id, on_back=self.return_to_main)
         await view.render(interaction)
 
-    @discord.ui.button(label="📝 請假", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="📝 請假", style=discord.ButtonStyle.primary, row=0, custom_id="nptu_panel:leave")
     async def btn_leave(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if not await self._require_owner(interaction):
             return
@@ -131,7 +131,7 @@ class MainPanelView(discord.ui.View):
         )
         await interaction.response.edit_message(embed=embed, view=view, attachments=[])
 
-    @discord.ui.button(label="🏅 獎懲／預警", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="🏅 獎懲／預警", style=discord.ButtonStyle.primary, row=0, custom_id="nptu_panel:reward_alert")
     async def btn_reward_alert(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if not await self._require_owner(interaction):
             return
@@ -148,7 +148,7 @@ class MainPanelView(discord.ui.View):
             )
 
     # === Row 1: Demo Score, Public Course Query, Notification Toggle ===
-    @discord.ui.button(label="🎭 成績(虛擬資料)", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🎭 成績(虛擬資料)", style=discord.ButtonStyle.secondary, row=1, custom_id="nptu_panel:demo_score")
     async def btn_demo_score(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if not await self._require_owner(interaction):
             return
@@ -173,7 +173,7 @@ class MainPanelView(discord.ui.View):
                 view=self,
             )
 
-    @discord.ui.button(label="📚 課程查詢", style=discord.ButtonStyle.success, row=1)
+    @discord.ui.button(label="📚 課程查詢", style=discord.ButtonStyle.success, row=1, custom_id="nptu_panel:public_course")
     async def btn_public_course(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         await interaction.response.defer()
         filter_options = None
@@ -187,7 +187,7 @@ class MainPanelView(discord.ui.View):
         embed = view._selection_summary_embed()
         await interaction.edit_original_response(embed=embed, view=view, attachments=[])
 
-    @discord.ui.button(label="🏛️ 圖書館場地", style=discord.ButtonStyle.success, row=1)
+    @discord.ui.button(label="🏛️ 圖書館場地", style=discord.ButtonStyle.success, row=1, custom_id="nptu_panel:library_schedule")
     async def btn_library_schedule(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         await interaction.response.defer()
         try:
@@ -204,7 +204,7 @@ class MainPanelView(discord.ui.View):
                 view=self,
             )
 
-    @discord.ui.button(label="🔔 切換DM推播", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🔔 切換DM推播", style=discord.ButtonStyle.secondary, row=1, custom_id="nptu_panel:toggle_notify")
     async def btn_toggle_notify(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if not await self._require_owner(interaction):
             return

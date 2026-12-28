@@ -148,7 +148,7 @@ class CourseDetailView(discord.ui.View):
         show_syllabus: bool = False,
         filter_options: dict[str, list[dict[str, str]]] | None = None,
     ):
-        super().__init__(timeout=300)
+        super().__init__(timeout=None)
         self.requester = requester
         self.detail = detail
         self.result = result
@@ -218,7 +218,7 @@ class CourseQueryView(discord.ui.View):
         selected_dept: str = "",
         selected_common: str = "",
     ):
-        super().__init__(timeout=300)
+        super().__init__(timeout=None)
         self.requester = requester
         self.result = result
         self.on_back = on_back
@@ -585,7 +585,7 @@ class LibraryView(discord.ui.View):
     """Public library search & opening hours hub."""
 
     def __init__(self, requester: NptuRequester, on_back: BackCallback | None = None):
-        super().__init__(timeout=300)
+        super().__init__(timeout=None)
         self.requester = requester
         self.on_back = on_back
         if not supports(requester, "library_open_time"):
@@ -665,7 +665,7 @@ class ClassroomView(discord.ui.View):
     """Public classroom usage & campus location hub."""
 
     def __init__(self, requester: NptuRequester, on_back: BackCallback | None = None):
-        super().__init__(timeout=300)
+        super().__init__(timeout=None)
         self.requester = requester
         self.on_back = on_back
 
@@ -751,7 +751,7 @@ class LibraryScheduleView(discord.ui.View):
         applicant_batch: int = 0,
         on_back: BackCallback | None = None,
     ):
-        super().__init__(timeout=300)
+        super().__init__(timeout=None)
         self.requester = requester
         self.result = result
         self.page = page

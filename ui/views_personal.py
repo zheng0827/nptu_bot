@@ -32,7 +32,7 @@ BackCallback = Callable[[discord.Interaction], Coroutine[Any, Any, None]]
 class OwnerGuardView(discord.ui.View):
     """Base View restricting interactions to the configured Discord Owner."""
 
-    def __init__(self, owner_id: int | None, timeout: float = 300):
+    def __init__(self, owner_id: int | None, timeout: float | None = None):
         super().__init__(timeout=timeout)
         self.owner_id = owner_id
 
